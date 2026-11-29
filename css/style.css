@@ -530,3 +530,24 @@ body.noscroll { overflow: hidden; }
 .mem-thumb { border: 0; padding: 0; background: none; align-self: flex-start; margin-bottom: 4px; }
 .mem-thumb img { width: 88px; height: 88px; object-fit: cover; border-radius: 12px; display: block; }
 .write .file-btn { margin-top: 12px; }
+
+/* ---------- Rejoindre avec un code ---------- */
+.pair-title { font-size: clamp(3rem, 16vw, 4.4rem) !important; }
+.code-input { text-align: center; font-family: var(--serif); font-size: 1.9rem; letter-spacing: .35em; text-transform: uppercase; padding: 14px 10px 14px calc(10px + .35em); }
+.ou-sep { text-align: center; font-family: var(--serif); font-style: italic; color: var(--mist); font-size: 1.2rem; }
+.code-big { display: flex; justify-content: center; gap: 8px; }
+.code-big span {
+  width: 46px; height: 62px; display: grid; place-items: center;
+  font-family: var(--serif); font-size: 2rem; color: var(--gold);
+  border: 1px solid var(--line); border-radius: 14px; background: rgba(35, 18, 42, .7);
+  animation: pop .5s var(--ease) both;
+}
+.code-big span:nth-child(2) { animation-delay: .06s; } .code-big span:nth-child(3) { animation-delay: .12s; }
+.code-big span:nth-child(4) { animation-delay: .18s; } .code-big span:nth-child(5) { animation-delay: .24s; }
+.code-big span:nth-child(6) { animation-delay: .3s; }
+.code-inline { font-family: var(--serif); letter-spacing: .15em; color: var(--gold); }
+.invite-note { display: flex; gap: 10px; align-items: flex-start; padding: 14px 16px; border-radius: 16px; border: 1px solid rgba(255, 143, 168, .35); background: rgba(155, 35, 72, .25); font-size: .95rem; }
+.invite-note .hrt { color: var(--rose); flex-shrink: 0; margin-top: 3px; }
+.waiting-dots { display: flex; justify-content: center; gap: 8px; }
+.waiting-dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--rose); animation: beat 1.4s infinite; }
+.waiting-dots span:nth-child(2) { animation-delay: .2s; } .waiting-dots span:nth-child(3) { animation-delay: .4s; }

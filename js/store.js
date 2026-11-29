@@ -1,9 +1,10 @@
 // Stockage de l'app.
 // - Mode "local" : tout reste sur ce téléphone (localStorage), on se passe le téléphone.
 // - Mode "firebase" : chacun se connecte avec son compte, les données sont partagées en direct
-//   via un seul document Firestore : couples/{COUPLE_ID}.
+//   via un document Firestore par couple : couples/{coupleId}.
+//   users/{uid} retient le couple de chacun, codes/{CODE} sert à rejoindre avec un code.
 
-import { firebaseConfig, COUPLE_ID } from './firebase-config.js';
+import { firebaseConfig, COUPLE_ID as LEGACY_COUPLE_ID } from './firebase-config.js';
 
 // Si Firebase est injoignable (ex. aperçu hors ligne), l'app repasse en mode local.
 export let MODE = firebaseConfig ? 'firebase' : 'local';
@@ -20,7 +21,7 @@ function emptyData() {
 let state = { ...emptyData(), me: 'p1' };
 
 // ---------- Photos (album) ----------
-// Les photos sont compressées et rangées à part : couples/{COUPLE_ID}/photos/{id} dans Firestore,
+// Les photos sont compressées et rangées à part : couples/{coupleId}/photos/{id} dans Firestore,
 // ou IndexedDB en mode local. (Firebase Storage demanderait le forfait payant Blaze.)
 let photos = [];
 let photoUnsub = null;
@@ -32,10 +33,13 @@ const byNewest = (a, b) => b.createdAt - a.createdAt;
 let fb = null;
 let unsubDoc = null;
 let pendingName = '';
+let coupleId = null;
+let coupleUnsub = null;
 let busy = false;
 
 // État de connexion, lu par l'interface
-export const auth = { ready: false, user: null, joined: false, error: '' };
+// needPair : connecté mais pas encore dans un couple ; waiting : couple créé, on attend l'autre
+export const auth = { ready: false, user: null, joined: false, needPair: false, waiting: false, error: '' };
 
 export const getState = () => state;
 export function subscribe(listener) {
@@ -61,7 +65,6 @@ export async function init() {
     ]);
     const app = A0.initializeApp(firebaseConfig);
     fb = { A, F, auth: A.getAuth(app), db: F.getFirestore(app) };
-    fb.ref = F.doc(fb.db, 'couples', COUPLE_ID);
   } catch (e) {
     MODE = 'local';
     state = loadLocal();
@@ -73,15 +76,12 @@ export async function init() {
   }
 
   fb.A.onAuthStateChanged(fb.auth, async (u) => {
-    unsubDoc?.();
-    unsubDoc = null;
-    photoUnsub?.();
-    photoUnsub = null;
-    photos = [];
-    emitPhotos();
+    detach();
     auth.user = u;
     auth.error = '';
     auth.joined = false;
+    auth.needPair = false;
+    auth.waiting = false;
     if (!u) {
       state = { ...emptyData(), me: 'p1' };
       auth.ready = true;
@@ -89,46 +89,120 @@ export async function init() {
       return;
     }
     try {
-      await join(u);
+      const cid = await findCouple(u);
+      if (cid) attach(cid);
+      else { auth.needPair = true; auth.ready = true; emit(); }
     } catch (e) {
       auth.ready = true;
       auth.error = message(e);
       emit();
-      return;
     }
-    unsubDoc = fb.F.onSnapshot(fb.ref, (snap) => {
-      const d = { ...emptyData(), ...(snap.data() || {}) };
-      state = { ...d, me: slotOf(d, u.uid) };
-      auth.ready = true;
-      auth.joined = !!state.me;
-      emit();
-    }, (e) => {
-      auth.error = message(e);
-      emit();
-    });
-    const col = fb.F.collection(fb.db, 'couples', COUPLE_ID, 'photos');
-    photoUnsub = fb.F.onSnapshot(fb.F.query(col, fb.F.orderBy('createdAt', 'desc')), (snap) => {
-      photos = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      emitPhotos();
-    }, () => { /* pas encore membre ou hors ligne */ });
   });
 }
 
 const slotOf = (d, uid) => (d.players?.p1?.uid === uid ? 'p1' : d.players?.p2?.uid === uid ? 'p2' : null);
+const userRef = (uid) => fb.F.doc(fb.db, 'users', uid);
+const coupleRef = (cid) => fb.F.doc(fb.db, 'couples', cid);
+const photosCol = () => fb.F.collection(fb.db, 'couples', coupleId, 'photos');
+const myName = (u) => pendingName || u.displayName || u.email.split('@')[0];
 
-// Au premier login, on prend la place libre (p1 puis p2). Après, le couple est verrouillé.
-async function join(u) {
-  await fb.F.runTransaction(fb.db, async (tx) => {
-    const snap = await tx.get(fb.ref);
-    const d = { ...emptyData(), ...(snap.exists() ? snap.data() : {}) };
-    if (slotOf(d, u.uid)) return;
-    d.players ||= {};
-    const slot = !d.players.p1 ? 'p1' : !d.players.p2 ? 'p2' : null;
-    if (!slot) throw new Error('Ce couple a déjà ses deux membres.');
-    d.players[slot] = { name: pendingName || u.displayName || u.email.split('@')[0], uid: u.uid };
-    d.uids = [...(d.uids || []), u.uid];
-    tx.set(fb.ref, d);
+function detach() {
+  unsubDoc?.(); unsubDoc = null;
+  photoUnsub?.(); photoUnsub = null;
+  coupleId = null;
+  fb && (fb.ref = null);
+  photos = [];
+  emitPhotos();
+}
+
+// Retrouve le couple de ce compte (y compris l'ancien couple unique « nous-deux »)
+async function findCouple(u) {
+  const us = await fb.F.getDoc(userRef(u.uid));
+  if (us.exists() && us.data().coupleId) return us.data().coupleId;
+  try {
+    const legacy = await fb.F.getDoc(coupleRef(LEGACY_COUPLE_ID));
+    if (legacy.exists() && (legacy.data().uids || []).includes(u.uid)) {
+      await fb.F.setDoc(userRef(u.uid), { coupleId: LEGACY_COUPLE_ID });
+      return LEGACY_COUPLE_ID;
+    }
+  } catch { /* pas d'ancien couple */ }
+  return null;
+}
+
+function attach(cid) {
+  const u = auth.user;
+  coupleId = cid;
+  fb.ref = coupleRef(cid);
+  unsubDoc = fb.F.onSnapshot(fb.ref, (snap) => {
+    const d = { ...emptyData(), ...(snap.data() || {}) };
+    state = { ...d, me: slotOf(d, u.uid) };
+    auth.ready = true;
+    auth.needPair = !state.me;
+    auth.joined = !!state.me;
+    auth.waiting = !!state.me && (d.uids || []).length < 2;
+    emit();
+  }, (e) => {
+    auth.error = message(e);
+    auth.ready = true;
+    emit();
   });
+  photoUnsub = fb.F.onSnapshot(fb.F.query(photosCol(), fb.F.orderBy('createdAt', 'desc')), (snap) => {
+    photos = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    emitPhotos();
+  }, () => { /* hors ligne */ });
+}
+
+// ---------- Créer ou rejoindre un couple ----------
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sans O/0/I/1 pour éviter les confusions
+const randomCode = (n = 6) => Array.from(crypto.getRandomValues(new Uint32Array(n)), (x) => CODE_CHARS[x % CODE_CHARS.length]).join('');
+export const normalizeCode = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').replace(/I/g, '1').slice(0, 6);
+export const coupleCode = () => state.code || '';
+
+export async function createCouple() {
+  need();
+  const u = fb.auth.currentUser;
+  let code = '';
+  for (let i = 0; i < 6 && !code; i++) {
+    const c = randomCode();
+    if (!(await fb.F.getDoc(fb.F.doc(fb.db, 'codes', c))).exists()) code = c;
+  }
+  if (!code) throw new Error('Impossible de créer un code, réessaie.');
+  const cid = fb.F.doc(fb.F.collection(fb.db, 'couples')).id;
+  const batch = fb.F.writeBatch(fb.db);
+  batch.set(coupleRef(cid), { ...emptyData(), uids: [u.uid], players: { p1: { name: myName(u), uid: u.uid } }, code, createdAt: Date.now() });
+  batch.set(fb.F.doc(fb.db, 'codes', code), { coupleId: cid, createdBy: u.uid, createdAt: Date.now() });
+  batch.set(userRef(u.uid), { coupleId: cid });
+  await batch.commit();
+  auth.needPair = false;
+  attach(cid);
+}
+
+export async function joinCouple(rawCode) {
+  need();
+  const u = fb.auth.currentUser;
+  const code = normalizeCode(rawCode);
+  if (code.length !== 6) throw new Error('Le code fait 6 caractères.');
+  const c = await fb.F.getDoc(fb.F.doc(fb.db, 'codes', code));
+  if (!c.exists()) throw new Error('Ce code n’existe pas. Vérifie-le avec ta moitié.');
+  const cid = c.data().coupleId;
+  await fb.F.runTransaction(fb.db, async (tx) => {
+    const snap = await tx.get(coupleRef(cid));
+    if (!snap.exists()) throw new Error('Ce couple n’existe plus.');
+    const d = { ...emptyData(), ...snap.data() };
+    if (!slotOf(d, u.uid)) {
+      if ((d.uids || []).length >= 2) throw new Error('Ce couple est déjà complet.');
+      d.players ||= {};
+      const slot = !d.players.p1 ? 'p1' : 'p2';
+      d.players[slot] = { name: myName(u), uid: u.uid };
+      d.uids = [...(d.uids || []), u.uid];
+      tx.set(coupleRef(cid), d);
+    }
+    tx.set(userRef(u.uid), { coupleId: cid });
+  });
+  try { localStorage.removeItem('pendingCode'); } catch { /* rien */ }
+  auth.needPair = false;
+  detach();
+  attach(cid);
 }
 
 // ---------- Écriture ----------
@@ -186,7 +260,7 @@ export async function addPhoto(p) {
     emitPhotos();
     return;
   }
-  await fb.F.setDoc(fb.F.doc(fb.db, 'couples', COUPLE_ID, 'photos', p.id), p);
+  await fb.F.setDoc(fb.F.doc(photosCol(), p.id), p);
 }
 export async function deletePhoto(id) {
   if (MODE === 'local') {
@@ -195,7 +269,7 @@ export async function deletePhoto(id) {
     emitPhotos();
     return;
   }
-  await fb.F.deleteDoc(fb.F.doc(fb.db, 'couples', COUPLE_ID, 'photos', id));
+  await fb.F.deleteDoc(fb.F.doc(photosCol(), id));
 }
 
 // IndexedDB pour les photos en mode local
@@ -247,26 +321,25 @@ export async function deleteAccount(password) {
   const cred = fb.A.EmailAuthProvider.credential(u.email, password);
   await fb.A.reauthenticateWithCredential(u, cred);
   // Si l'autre est déjà parti, on efface aussi toutes les photos avant de quitter
-  const snap0 = await fb.F.getDoc(fb.ref);
-  if (snap0.exists() && (snap0.data().uids || []).filter((x) => x !== u.uid).length === 0) {
-    const all = await fb.F.getDocs(fb.F.collection(fb.db, 'couples', COUPLE_ID, 'photos'));
+  const snap0 = fb.ref ? await fb.F.getDoc(fb.ref) : null;
+  if (snap0?.exists() && (snap0.data().uids || []).filter((x) => x !== u.uid).length === 0) {
+    const all = await fb.F.getDocs(photosCol());
     await Promise.all(all.docs.map((d) => fb.F.deleteDoc(d.ref)));
+    if (snap0.data().code) { try { await fb.F.deleteDoc(fb.F.doc(fb.db, 'codes', snap0.data().code)); } catch { /* rien */ } }
   }
-  await fb.F.runTransaction(fb.db, async (tx) => {
+  if (fb.ref) await fb.F.runTransaction(fb.db, async (tx) => {
     const snap = await tx.get(fb.ref);
     if (!snap.exists()) return;
     const d = snap.data();
     const slot = slotOf(d, u.uid);
     const uids = (d.uids || []).filter((x) => x !== u.uid);
     // Dernier membre qui part : on efface tout
-    const next = uids.length ? { ...d, uids } : { ...emptyData(), uids };
+    const next = uids.length ? { ...d, uids } : { ...emptyData(), uids, code: d.code || '' };
     if (uids.length && slot) delete next.players[slot];
     tx.set(fb.ref, next);
   });
-  unsubDoc?.();
-  unsubDoc = null;
-  photoUnsub?.();
-  photoUnsub = null;
+  try { await fb.F.deleteDoc(userRef(u.uid)); } catch { /* rien */ }
+  detach();
   await fb.A.deleteUser(u);
 }
 
@@ -286,7 +359,7 @@ export function message(e) {
     'auth/invalid-email': "Cet e-mail n'est pas valide.",
     'auth/too-many-requests': 'Trop d’essais. Réessaie dans quelques minutes.',
     'auth/network-request-failed': 'Pas de connexion internet.',
-    'permission-denied': 'Accès refusé : ce couple a déjà ses deux membres.',
+    'permission-denied': 'Accès refusé. Vérifie que les règles Firestore sont à jour.',
     'auth/configuration-not-found': 'La connexion par e-mail n’est pas encore activée dans Firebase (Authentication > Sign-in method).',
     'auth/operation-not-allowed': 'La connexion par e-mail n’est pas activée dans Firebase (Authentication > Sign-in method).',
     'auth/requires-recent-login': 'Par sécurité, reconnecte-toi puis réessaie.',

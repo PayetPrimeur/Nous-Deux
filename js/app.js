@@ -217,8 +217,17 @@ function waitBlock(p, text) {
     </div>`;
 }
 
+// ---------- Code d'invitation ----------
+const qpCode = new URLSearchParams(location.search).get('code');
+if (qpCode) {
+  try { localStorage.setItem('pendingCode', store.normalizeCode(qpCode)); } catch { /* rien */ }
+  history.replaceState(null, '', location.pathname + location.hash);
+}
+const pendingCode = () => { try { return localStorage.getItem('pendingCode') || ''; } catch { return ''; } };
+const inviteLink = (code) => `${location.origin}${location.pathname}?code=${code}`;
+
 // ---------- Connexion ----------
-let authMode = 'in'; // in | up | reset
+let authMode = pendingCode() ? 'up' : 'in'; // in | up | reset
 let authMsg = '';
 function loginView() {
   const titles = { in: 'Se connecter', up: 'Créer mon compte', reset: 'Mot de passe oublié' };
@@ -229,6 +238,7 @@ function loginView() {
         <h1>Nous<br><em>deux</em></h1>
         <p>Des petits jeux, rien que pour vous.</p>
       </div>
+      ${pendingCode() ? `<p class="invite-note">${heart()} Tu as été invité·e avec le code <b>${esc(pendingCode())}</b>. Crée ton compte, et tu rejoindras ta moitié automatiquement.</p>` : ''}
       <form class="auth" data-action="auth">
         <h2>${titles[authMode]}</h2>
         ${authMode === 'up' ? '<label>Ton prénom<input name="name" required maxlength="20" autocomplete="given-name"></label>' : ''}
@@ -242,6 +252,66 @@ function loginView() {
         </div>
       </form>
     </main>`;
+}
+
+function pairView() {
+  const first = (auth.user?.displayName || '').split(' ')[0];
+  const code = pendingCode();
+  app.innerHTML = `
+    <main class="view login enter">
+      <div class="login-hero">
+        <div class="beat">${heart()}</div>
+        <h1 class="pair-title">${first ? `Bienvenue<br><em>${esc(first)}</em>` : 'Bienvenue'}</h1>
+        <p>Dernière étape : reliez vos deux comptes. Vous ne le ferez qu’une seule fois.</p>
+      </div>
+      <form class="auth" data-action="join-code">
+        <h2>J’ai reçu un code</h2>
+        <input name="code" class="code-input" required maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="K7M2QX" value="${esc(code)}" aria-label="Code d’invitation">
+        <button class="btn primary" type="submit">Rejoindre ma moitié</button>
+      </form>
+      <p class="ou-sep">ou</p>
+      <div class="auth">
+        <h2>Je commence</h2>
+        <p class="hint">Crée votre espace à deux, puis envoie le code à ta moitié.</p>
+        <button class="btn line" data-action="create-couple">Créer notre couple</button>
+      </div>
+      ${auth.error ? `<p class="auth-msg err">${esc(auth.error)}</p>` : ''}
+      <p class="foot"><button class="link" data-action="logout">Me déconnecter</button></p>
+    </main>`;
+}
+
+function waitPartnerView() {
+  const code = store.coupleCode();
+  app.innerHTML = `
+    <main class="view login enter">
+      <div class="login-hero">
+        <div class="beat">${heart()}</div>
+        <h1 class="pair-title">Votre<br><em>code</em></h1>
+        <p>Envoie ce code à ta moitié. Dès qu’il ou elle l’entre, l’app s’ouvre pour vous deux.</p>
+      </div>
+      <div class="code-big" aria-label="Code ${esc(code.split('').join(' '))}">${code.split('').map((c) => `<span>${esc(c)}</span>`).join('')}</div>
+      <button class="btn primary" data-action="share-code">Envoyer le code à ma moitié</button>
+      <p class="hint center">Le lien envoyé remplit le code tout seul. Ta moitié n’a qu’à créer son compte.</p>
+      <div class="waiting-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+      <p class="foot"><button class="link" data-action="logout">Me déconnecter</button></p>
+    </main>`;
+}
+
+async function shareCode() {
+  const code = store.coupleCode();
+  const url = inviteLink(code);
+  const text = `Rejoins-moi sur Nous deux ! Notre code : ${code}`;
+  try {
+    if (navigator.share) { await navigator.share({ title: 'Nous deux', text, url }); return; }
+  } catch (e) {
+    if (e.name === 'AbortError') return;
+  }
+  try {
+    await navigator.clipboard.writeText(`${text}\n${url}`);
+    toast('Code et lien copiés');
+  } catch {
+    toast(`Note le code : ${code}`);
+  }
 }
 
 function blockedView() {
@@ -719,7 +789,9 @@ function settingsView() {
     <div class="panel">
       ${local
         ? '<p class="hint">Mode un seul téléphone : les données restent sur cet appareil.</p>'
-        : `<p class="hint">Connecté avec ${esc(u?.email)}</p><button class="btn line" data-action="logout">Me déconnecter</button>`}
+        : `<p class="hint">Connecté avec ${esc(u?.email)}</p>
+           ${store.coupleCode() ? `<p class="hint">Code de votre couple : <b class="code-inline">${esc(store.coupleCode())}</b></p>` : ''}
+           <button class="btn line" data-action="logout">Me déconnecter</button>`}
       <a class="btn line" href="#confidentialite">Confidentialité</a>
     </div>
     <div class="panel">
@@ -740,6 +812,24 @@ function settingsView() {
 
 // ---------- Actions ----------
 const actions = {
+  async 'create-couple'(el) {
+    el.disabled = true;
+    auth.error = '';
+    try { await store.createCouple(); burst(window.innerWidth / 2, 200, 26); } catch (e) { auth.error = store.message(e); render(); }
+  },
+  async 'join-code'(form) {
+    const btn = form.querySelector('[type=submit]');
+    btn.disabled = true;
+    auth.error = '';
+    try {
+      await store.joinCouple(new FormData(form).get('code'));
+      burst(window.innerWidth / 2, 200, 30);
+    } catch (e) {
+      auth.error = store.message(e);
+      render();
+    }
+  },
+  'share-code'() { shareCode(); },
   ...nousActions,
   ...souvenirsActions,
   'delete-ask'() { confirmDelete = true; render(); },
@@ -925,7 +1015,9 @@ function render() {
   if (!auth.ready) return splashView();
   if (store.MODE === 'firebase') {
     if (!auth.user) return loginView();
+    if (auth.needPair) return pairView();
     if (!auth.joined) return auth.error ? blockedView() : splashView();
+    if (auth.waiting) return waitPartnerView();
   }
   const s = getState();
   if (!s.players?.p1) return setupView();
