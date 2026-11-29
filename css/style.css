@@ -887,3 +887,29 @@ body.noscroll { overflow: hidden; }
 .tls-top { display: flex; align-items: center; gap: 8px; font-size: .82rem; color: var(--moon); }
 .tls-top .tlabel { width: 24px; height: 24px; border-radius: 6px; font-size: .8rem; flex-shrink: 0; }
 .tls-date { font-size: .75rem; color: var(--mist); }
+
+/* ---------- Page Jouer : tuiles carrées ---------- */
+.tiles2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.tile2 { position: relative; aspect-ratio: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; padding: 16px; border-radius: 26px; overflow: hidden;
+  border: 1px solid rgba(232, 200, 142, .16); box-shadow: 0 18px 36px -22px rgba(0, 0, 0, .9), inset 0 1px 0 rgba(255, 255, 255, .06);
+  transition: transform .18s var(--ease); }
+.tile2:active { transform: scale(.96); }
+.tile2::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(80% 60% at 100% 0%, rgba(255, 255, 255, .09), transparent 60%); }
+.t2-ic { position: absolute; top: 16px; left: 16px; width: 46px; height: 46px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.t2-ic .f1 { fill: currentColor; stroke: none; opacity: .9; }
+.t2-ic .f2 { fill: currentColor; stroke: none; opacity: .6; }
+.t2-ic .f3 { fill: currentColor; stroke: none; opacity: .35; }
+.t2-title { font-family: var(--serif); font-size: 1.2rem; line-height: 1.12; color: var(--moon); position: relative; z-index: 1; }
+.t2-sub { font-size: .78rem; color: rgba(246, 233, 238, .65); position: relative; z-index: 1; }
+.t2-badge { position: absolute; top: 14px; right: 14px; z-index: 2; padding: 4px 10px; border-radius: 999px; background: var(--gold); color: var(--night); font-size: .72rem; font-weight: 600; animation: beat 2.4s infinite; }
+.t-who { background: linear-gradient(155deg, #6e1f45, #3a1534); color: var(--rose); }
+.t-tier { background: linear-gradient(155deg, #4d2a63, #2a1638); color: #c9a7f2; }
+.t-wyr { background: linear-gradient(155deg, #7a3a2c, #3a1a22); color: #ffb48a; }
+.t-know { background: linear-gradient(155deg, #8a2346, #431430); color: #ff9db3; }
+.t-daily { background: linear-gradient(155deg, #5a4220, #2e1d1c); color: var(--gold); }
+.t-wheel { background: linear-gradient(155deg, #23485a, #1a2133); color: #8fd6e8; }
+.scores-row { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: 22px; border: 1px solid var(--line); background: rgba(35, 18, 42, .6); color: var(--gold); }
+.scores-row b { font-family: var(--serif); font-weight: 400; font-size: 1.15rem; color: var(--moon); }
+.t2-ic.sm { position: static; width: 34px; height: 34px; flex-shrink: 0; }
+.scores-row > span:nth-child(2) { flex: 1; }
+.live-card .btn { display: flex; justify-content: center; }

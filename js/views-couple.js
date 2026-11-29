@@ -179,34 +179,50 @@ export function todayView() {
 const store = () => h.store;
 
 // ---------- Onglet Jouer ----------
+// Petites illustrations des tuiles de jeux (traits fins, aux couleurs de l'app)
+const GAME_ICONS = {
+  who: '<circle cx="17" cy="20" r="7"/><circle cx="31" cy="20" r="7"/><path d="M6 40c1-7 6-10 11-10s9 2 11 6M24 36c2-4 5-6 7-6 5 0 10 3 11 10"/><path d="M24 7.5c0-2 1.6-3.2 3.3-3.2s3 1.2 3 2.8c0 2.3-3 2.4-3 4.6" stroke-linecap="round"/>',
+  tier: '<rect x="6" y="8" width="8" height="8" rx="2" class="f1"/><rect x="6" y="20" width="8" height="8" rx="2" class="f2"/><rect x="6" y="32" width="8" height="8" rx="2" class="f3"/><path d="M19 12h20M19 24h14M19 36h8" stroke-linecap="round"/>',
+  wyr: '<path d="M24 6v36" stroke-dasharray="3 4"/><path d="M8 18l8-8M8 18l8 8M8 18h12M40 30l-8-8M40 30l-8 8M40 30H28" stroke-linecap="round" stroke-linejoin="round"/>',
+  know: '<path d="M24 41s-14-8.6-18.3-16.3C3.1 20.1 4.8 12.8 11 10.6c4.3-1.5 8.8.4 11.3 4l1.7 2.4 1.7-2.4c2.5-3.6 7-5.5 11.3-4 6.2 2.2 7.9 9.5 5.3 14.1C38 32.4 24 41 24 41z"/><path d="M21 21.5c0-2 1.4-3.5 3.2-3.5s3.2 1.4 3.2 3.2c0 2.6-3.2 2.6-3.2 5.3M24.2 31v.4" stroke-linecap="round"/>',
+  daily: '<rect x="6" y="11" width="36" height="26" rx="3"/><path d="M6 13l18 13 18-13" stroke-linejoin="round"/><circle cx="24" cy="26" r="4" class="f1"/>',
+  wheel: '<circle cx="24" cy="25" r="16"/><path d="M24 9v32M8 25h32M12.7 13.7l22.6 22.6M35.3 13.7L12.7 36.3"/><circle cx="24" cy="25" r="3.5" class="f1"/><path d="M24 3l-3 5h6z" class="f2"/>',
+  scores: '<path d="M14 8h20v8c0 6-4.5 10-10 10S14 22 14 16z"/><path d="M14 11H8c0 5 3 8 7 8M34 11h6c0 5-3 8-7 8M24 26v7M16 40h16M18 40c0-4 2.7-7 6-7s6 3 6 7" stroke-linecap="round"/>',
+};
 export function playView() {
-  const { esc, name, heart, getState, isMyTurn, computeScores } = h;
+  const { esc, name, getState, isMyTurn, computeScores } = h;
   const s = getState();
-  const pending = (game) => s.sessions.filter((x) => x.game === game && isMyTurn(x)).length;
+  const pending = (game) => s.sessions.filter((x) => x.game === game && (isMyTurn(x) || (h.isDone(x) && h.needsGate(x)))).length;
   const sc = computeScores();
-  const game = (href, title, desc, turn) => `
-    <a href="${href}" class="game">
-      <span class="g-text"><span class="g-title">${title}</span><span class="g-desc">${desc}</span></span>
-      <span class="g-side">${turn ? '<span class="g-turn">À toi</span>' : ''}<span class="g-heart ${turn ? 'turn' : ''}">${heart()}</span></span>
+  const tierCount = (s.tierlists || []).length;
+  const tile = (href, key, title, sub, badge = 0) => `
+    <a href="${href}" class="tile2 t-${key}">
+      ${badge ? `<span class="t2-badge">${badge > 1 ? badge : 'À toi'}</span>` : ''}
+      <svg class="t2-ic" viewBox="0 0 48 48" aria-hidden="true">${GAME_ICONS[key]}</svg>
+      <span class="t2-title">${title}</span>
+      <span class="t2-sub">${sub}</span>
     </a>`;
   h.shell(`
     <h1 class="title">Ce soir, on joue à…</h1>
     ${h.liveBanner() || `<a href="#soiree" class="live-card">
       <span class="lc-kicker">En direct, à deux</span>
       <span class="lc-title">Soirée à deux</span>
-      <span class="lc-desc">20 minutes de jeu en même temps sur vos deux téléphones : paris, débats et un gage pour le perdant.</span>
+      <span class="lc-desc">20 minutes en même temps sur vos deux téléphones : paris, débats, tier list… et un gage pour le perdant.</span>
       <span class="btn primary">Lancer une soirée</span>
     </a>`}
-    <h2 class="sub">Les jeux, chacun à son rythme</h2>
-    <nav class="menu">
-      ${game('#who', 'Qui de nous deux', 'Désignez-vous en secret, puis comparez', pending('who'))}
-      ${game('#tier', 'Tier list à deux', 'Placez dix éléments de S à F, ensemble', false)}
-      ${game('#wyr', 'Tu préfères', 'Huit dilemmes, un score de compatibilité', pending('wyr'))}
-      ${game('#know', 'Qui me connaît le mieux', 'L’un répond, l’autre devine', pending('know'))}
-      ${game('#daily', 'La question du jour', 'Une question par jour, rien que pour vous', false)}
-      ${game('#wheel', 'La roue du destin', 'Film, resto, corvées : elle décide', false)}
-      ${game('#scores', 'Le tableau des scores', `${esc(name('p1'))} ${sc.pts.p1}, ${esc(name('p2'))} ${sc.pts.p2}`, false)}
-    </nav>
+    <div class="tiles2">
+      ${tile('#who', 'who', 'Qui de nous deux', '10 questions', pending('who'))}
+      ${tile('#tier', 'tier', 'Tier list', tierCount ? `${tierCount} enregistrée${tierCount > 1 ? 's' : ''}` : 'De S à F, ensemble')}
+      ${tile('#wyr', 'wyr', 'Tu préfères', '8 dilemmes', pending('wyr'))}
+      ${tile('#know', 'know', 'Qui me connaît', 'L’un répond, l’autre devine', pending('know'))}
+      ${tile('#daily', 'daily', 'Question du jour', 'Une par jour')}
+      ${tile('#wheel', 'wheel', 'La roue', 'Elle décide pour vous')}
+    </div>
+    <a href="#scores" class="scores-row">
+      <svg class="t2-ic sm" viewBox="0 0 48 48" aria-hidden="true">${GAME_ICONS.scores}</svg>
+      <span><b>Tableau des scores</b><br><span class="hint">${esc(name('p1'))} ${sc.pts.p1}, ${esc(name('p2'))} ${sc.pts.p2}</span></span>
+      <span class="chev">›</span>
+    </a>
   `, { back: false });
 }
 
