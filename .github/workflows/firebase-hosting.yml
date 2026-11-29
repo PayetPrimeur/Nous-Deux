@@ -1,4 +1,4 @@
-# Publie automatiquement le site sur Firebase Hosting (nous-deux.web.app)
+# Publie automatiquement le site sur Firebase Hosting (a-deux-le-soir.web.app)
 # à chaque modification de la branche main.
 name: Publier sur Firebase Hosting
 

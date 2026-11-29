@@ -1,6 +1,6 @@
 {
   "hosting": {
-    "site": "nous-deux",
+    "site": "a-deux-le-soir",
     "public": ".",
     "ignore": ["firebase.json", ".firebaserc", "firestore.rules", "README.md", ".github/**", "**/.*", "**/node_modules/**"],
     "headers": [
