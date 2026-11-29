@@ -125,7 +125,7 @@ export function todayView() {
   const myMood = moodToday[me()];
   const theirMood = moodToday[o];
 
-  const todo = s.sessions.filter((x) => isMyTurn(x) || (x.game === 'who' && h.isDone(x) && !x.seen?.[me()])).slice(-5).reverse();
+  const todo = s.sessions.filter((x) => isMyTurn(x) || (h.isDone(x) && h.needsGate(x)) || (x.game === 'who' && h.isDone(x) && !x.seen?.[me()])).slice(-5).reverse();
 
   h.shell(`
     <section class="today-head">
@@ -153,6 +153,15 @@ export function todayView() {
       <span class="l-note">${letterNote}</span>
     </a>
 
+    ${store().MODE !== 'local' ? (() => {
+      const on = store().isOnline(o);
+      return `<div class="presence ${on ? 'on' : ''}">
+        <span class="p-dot"></span>
+        <span class="p-txt">${on ? `${esc(name(o))} est dans l’app en ce moment` : `${esc(name(o))} n’est pas dans l’app`}</span>
+        <button class="kiss" data-action="nudge" data-kind="kiss" aria-label="Envoyer un bisou à ${esc(name(o))}">${heart()} Bisou</button>
+      </div>`;
+    })() : ''}
+
     <section>
       <h2 class="sub">Ton humeur du jour</h2>
       <div class="moods" role="group" aria-label="Choisis ton humeur">
@@ -166,7 +175,7 @@ export function todayView() {
     <section>
       <h2 class="sub">À faire</h2>
       ${todo.length
-        ? `<div class="sessions">${todo.map((x) => `<a class="sess turn" href="#${x.game}-${x.id}"><span><b>${esc(sessionTitle(x))}</b></span><span class="s-st">${isMyTurn(x) ? 'À toi de jouer' : 'Résultats à découvrir'}</span></a>`).join('')}</div>`
+        ? `<div class="sessions">${todo.map((x) => `<a class="sess turn" href="#${x.game}-${x.id}"><span><b>${esc(sessionTitle(x))}</b></span><span class="s-st">${isMyTurn(x) ? 'À toi de jouer' : h.needsGate(x) ? 'À découvrir ensemble' : 'Résultats à découvrir'}</span></a>`).join('')}</div>`
         : '<p class="empty">Rien en attente. <a class="link" href="#jouer">Lancer un jeu</a></p>'}
     </section>
 

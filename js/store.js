@@ -262,6 +262,27 @@ export async function update(fn) {
   }
 }
 
+// Écrit un seul champ du document du couple (présence, prêt à révéler, bisou…)
+export async function setField(path, value) {
+  if (MODE === 'local') {
+    let o = state;
+    for (const k of path.slice(0, -1)) o = (o[k] ||= {});
+    o[path.at(-1)] = value;
+    saveLocal();
+    emit();
+    return;
+  }
+  if (!fb?.ref) return;
+  try { await fb.F.updateDoc(fb.ref, new fb.F.FieldPath(...path), value); } catch (e) { /* hors ligne : ce n'est pas grave */ }
+}
+
+// Présence : chacun signale régulièrement qu'il a l'app ouverte
+export const isOnline = (p) => MODE === 'local' || (Date.now() - (state.players?.[p]?.seen || 0) < 75000);
+export function touchPresence() {
+  if (MODE === 'local' || !state.me || document.hidden) return;
+  setField(['players', state.me, 'seen'], Date.now());
+}
+
 // En mode local seulement : changer la personne qui tient le téléphone
 export function setMe(p) {
   if (MODE !== 'local') return;

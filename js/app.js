@@ -203,6 +203,7 @@ function shell(body, { back = true, cls = '' } = {}) {
   const tab = activeTab(r);
   const showTabs = !cls.includes('play');
   app.classList.toggle('with-tabs', showTabs);
+  const kept = keepInputs();
   app.innerHTML = `
     <header class="bar">
       ${back ? `<a href="${parentHref(r, id)}" class="back" aria-label="Retour">‹ <span>Retour</span></a>` : `<span class="mark">${heart()}</span>`}
@@ -220,7 +221,30 @@ function shell(body, { back = true, cls = '' } = {}) {
         <svg viewBox="0 0 24 24" aria-hidden="true">${TAB_ICONS[k]}</svg><span>${label}</span>
       </a>`).join('')}</nav>` : ''}
     ${auth.error ? `<p class="err-banner">${esc(auth.error)}</p>` : ''}`;
+  restoreInputs(kept, changed);
   if (changed) window.scrollTo(0, 0);
+}
+
+// Quand l'autre agit (ou que sa présence se met à jour), l'écran se redessine :
+// on garde ce qui était en train d'être tapé.
+const inputKey = (el) => { const f = el.closest('form'); return `${f?.dataset.action || ''}|${f?.dataset.id || ''}|${el.name}`; };
+function keepInputs() {
+  const values = {};
+  let focus = null;
+  app.querySelectorAll('form [name]').forEach((el) => {
+    if (el.type === 'file' || el.type === 'checkbox' || el.type === 'password') return;
+    values[inputKey(el)] = el.value;
+    if (el === document.activeElement) focus = { key: inputKey(el), s: el.selectionStart, e: el.selectionEnd };
+  });
+  return { values, focus };
+}
+function restoreInputs(kept, changed) {
+  if (changed) return;
+  app.querySelectorAll('form [name]').forEach((el) => {
+    const k = inputKey(el);
+    if (k in kept.values && el.type !== 'file' && el.type !== 'checkbox') el.value = kept.values[k];
+    if (kept.focus?.key === k) { el.focus({ preventScroll: true }); try { el.setSelectionRange(kept.focus.s, kept.focus.e); } catch { /* type date… */ } }
+  });
 }
 
 function passPhone(p) {
@@ -383,6 +407,126 @@ function sessionTitle(x) {
   return `Qui me connaît le mieux, sur ${name(x.subject)}`;
 }
 
+// ---------- Ensemble : présence, bisous, révélation synchronisée ----------
+const READY_TTL = 120000; // un « je suis prêt » reste valable 2 minutes
+const fresh = (t, ttl = READY_TTL) => !!t && Date.now() - t < ttl;
+const bothReady = (ready) => fresh(ready?.p1) && fresh(ready?.p2);
+
+function countdown(after) {
+  if (reduceMotion) { after?.(); return; }
+  const ov = document.createElement('div');
+  ov.className = 'countdown';
+  document.body.appendChild(ov);
+  let n = 3;
+  const tick = () => {
+    if (n === 0) {
+      ov.classList.add('out');
+      setTimeout(() => ov.remove(), 450);
+      after?.();
+      return;
+    }
+    ov.innerHTML = `<span class="cd-n">${n}</span><span class="cd-sub">Ensemble…</span>`;
+    try { navigator.vibrate?.(30); } catch { /* rien */ }
+    n--;
+    setTimeout(tick, 900);
+  };
+  tick();
+}
+
+// Écran « Prêts ? » avant de découvrir des réponses
+function gateBlock({ title, ready, action, id = '' }) {
+  const o = other(me());
+  if (store.MODE === 'local') {
+    return `<div class="gate">
+      <div class="gate-duo">${avatar('p1', 'lg')}<span class="g-mid">${heart()}</span>${avatar('p2', 'lg')}</div>
+      <p class="gate-title">${title}</p>
+      <p class="hint center">Installez-vous côte à côte, et découvrez vos réponses au même moment.</p>
+      <button class="btn primary" data-action="${action}" data-id="${id}">Révéler ensemble</button>
+    </div>`;
+  }
+  const meR = fresh(ready?.[me()]);
+  const themR = fresh(ready?.[o]);
+  const online = store.isOnline(o);
+  return `<div class="gate">
+    <div class="gate-duo">
+      <span class="g-p ${meR ? 'ok' : ''}">${avatar(me(), 'lg')}<small>${meR ? 'Prêt·e' : 'Toi'}</small></span>
+      <span class="g-mid ${meR && themR ? 'go' : ''}">${heart()}</span>
+      <span class="g-p ${themR ? 'ok' : ''} ${online ? 'on' : ''}">${avatar(o, 'lg')}<small>${themR ? 'Prêt·e' : online ? 'Dans l’app' : 'Pas là'}</small></span>
+    </div>
+    <p class="gate-title">${title}</p>
+    <p class="hint center">${meR
+      ? `On attend ${esc(name(o))}… Dès que vous êtes prêts tous les deux, le compte à rebours démarre sur vos deux téléphones.`
+      : 'Découvrez vos réponses au même moment, côte à côte ou à distance.'}</p>
+    ${meR ? '' : `<button class="btn primary" data-action="${action}" data-id="${id}">Je suis prêt·e</button>`}
+    ${online && !themR ? `<p class="hint center gate-on">${esc(name(o))} est dans l’app en ce moment.</p>` : ''}
+    ${!themR ? `<button class="btn line" data-action="nudge" data-kind="reveal" data-href="${esc(location.hash || '#')}">Prévenir ${esc(name(o))}</button>` : ''}
+  </div>`;
+}
+
+// Bisous et rappels envoyés à l'autre
+let lastNudgeSent = 0;
+function sendNudge(kind, href = '') {
+  if (store.MODE === 'local') return;
+  if (Date.now() - lastNudgeSent < 4000) { toast('Doucement, c’est déjà parti'); return; }
+  lastNudgeSent = Date.now();
+  store.setField(['nudge'], { from: me(), at: Date.now(), kind, href });
+  burst(tap.x, tap.y, kind === 'kiss' ? 26 : 12);
+  toast(kind === 'kiss' ? `Bisou envoyé à ${name(other(me()))}` : `${name(other(me()))} est prévenu·e`);
+}
+function nudgeSeen() { try { return Number(localStorage.getItem('nudgeSeen') || 0); } catch { return 0; } }
+function checkNudge() {
+  const n = getState().nudge;
+  if (!n || n.from === me() || n.at <= nudgeSeen() || Date.now() - n.at > 10 * 60000) return;
+  try { localStorage.setItem('nudgeSeen', String(n.at)); } catch { /* rien */ }
+  const from = name(n.from);
+  const ov = document.createElement('div');
+  ov.className = 'nudge-ov';
+  ov.innerHTML = `<div class="nudge-card">
+      <div class="nudge-heart">${heart()}</div>
+      <p>${n.kind === 'kiss' ? `${esc(from)} t’envoie un bisou` : `${esc(from)} t’attend pour découvrir vos réponses !`}</p>
+      ${n.kind === 'kiss'
+        ? '<button class="btn primary" data-n="kiss">Renvoyer un bisou</button>'
+        : `<a class="btn primary" href="${esc(n.href || '#')}" data-n="go">J’arrive</a>`}
+      <button class="link" data-n="close">Fermer</button>
+    </div>`;
+  document.body.appendChild(ov);
+  setTimeout(() => burst(window.innerWidth / 2, window.innerHeight / 2.4, 36), 200);
+  ov.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-n]');
+    if (!b && e.target !== ov) return;
+    if (b?.dataset.n === 'kiss') { tap = { x: e.clientX, y: e.clientY }; sendNudge('kiss'); }
+    ov.classList.add('out');
+    setTimeout(() => ov.remove(), 300);
+  });
+}
+
+// Quand vous êtes prêts tous les deux, n'importe lequel des téléphones déclenche la révélation
+function checkReveals() {
+  if (store.MODE === 'local' || !me()) return;
+  const s = getState();
+  const k = dayKey();
+  const d = s.daily?.[k];
+  if (d && !d.revealed && bothReady(d.ready)) {
+    store.setField(['daily', k, 'revealed'], true);
+    store.setField(['daily', k, 'revealedAt'], Date.now());
+  }
+  (s.sessions || []).forEach((x) => {
+    if (x.v === 2 && !x.revealed && isDone(x) && bothReady(x.ready)) {
+      update((st) => { const y = st.sessions.find((z) => z.id === x.id); if (y && !y.revealed) { y.revealed = true; y.revealedAt = Date.now(); } });
+    }
+  });
+}
+
+// Compte à rebours joué une seule fois par révélation, sur chaque téléphone
+const counted = new Set();
+function playReveal(keyId, revealedAt, onDone) {
+  if (counted.has(keyId)) return false;
+  counted.add(keyId);
+  if (revealedAt && Date.now() - revealedAt < 20000) { countdown(onDone); return true; }
+  return false;
+}
+const needsGate = (x) => x.v === 2 && !x.revealed;
+
 // ---------- Question du jour ----------
 const celebrated = new Set();
 let dailyPick = null; // choix sélectionné avant de sceller
@@ -428,6 +572,8 @@ function dailyView() {
     }
   } else if (!theirs) {
     body = waitBlock(other(me()), `Ta réponse est scellée.<br>Elle s’ouvrira quand ${esc(name(other(me())))} aura répondu.`);
+  } else if (!d.revealed && k === dayKey() && d.ready !== 'legacy') {
+    body = gateBlock({ title: 'Vos deux réponses sont prêtes.', ready: d.ready, action: 'ready-daily' });
   } else {
     celebrate = !celebrated.has(k);
     celebrated.add(k);
@@ -464,7 +610,10 @@ function dailyView() {
     <h1 class="question">${esc(q.text)}</h1>
     ${body}
     ${histHtml}`);
-  if (celebrate) setTimeout(() => burstOn('.answers', same ? 40 : 24), 350);
+  if (celebrate) {
+    const fire = () => setTimeout(() => burstOn('.answers', same ? 40 : 24), 150);
+    if (!playReveal(`daily-${k}`, d.revealedAt, fire)) fire();
+  }
 }
 
 // ---------- Tu préfères ----------
@@ -477,7 +626,12 @@ function wyrList() {
     ${sessionList(list)}`);
 }
 
+const GAME_TITLE = { wyr: 'Tu préfères', who: 'Qui de nous deux', know: 'Qui me connaît le mieux' };
+function sessionGate(s) {
+  return shell(`<h1 class="title">${GAME_TITLE[s.game]}</h1>${gateBlock({ title: 'Vous avez fini tous les deux !', ready: s.ready, action: 'ready-session', id: s.id })}`, { cls: 'play' });
+}
 function wyrPlay(s) {
+  if (isDone(s) && needsGate(s)) return sessionGate(s);
   if (isDone(s)) return wyrResult(s);
   const mine = s.answers[me()] || [];
   if (mine.length >= s.items.length) {
@@ -510,6 +664,7 @@ function heartMeter(pct) {
 
 const wyrShown = new Set();
 function wyrResult(s) {
+  if (s.v === 2) playReveal(`s-${s.id}`, s.revealedAt, () => setTimeout(() => burstOn('.meter', 24), 1400));
   const pct = wyrScore(s);
   const msg = pct >= 80 ? 'Faits l’un pour l’autre.' : pct >= 60 ? 'Très bien assortis.' : pct >= 40 ? 'Les contraires s’attirent.' : 'Pas d’accord sur grand-chose, et c’est très bien comme ça.';
   const first = !wyrShown.has(s.id);
@@ -547,6 +702,7 @@ function whoList() {
 }
 
 function whoPlay(s) {
+  if (isDone(s) && needsGate(s)) return sessionGate(s);
   if (isDone(s)) return whoResult(s);
   const mine = s.answers[me()] || [];
   if (mine.length >= s.items.length) {
@@ -567,9 +723,11 @@ function whoPlay(s) {
 
 function whoResult(s) {
   const n = s.items.length;
+  const shared = s.v === 2;
   const r = reveals[s.id];
-  if (!s.seen?.[me()] || r) {
-    const st = revealOf(s.id);
+  if (shared ? !s.rv?.done : (!s.seen?.[me()] || r)) {
+    const st = shared ? (s.rv || { i: 0, shown: false }) : revealOf(s.id);
+    if (shared && st.i === 0 && !st.shown) playReveal(`s-${s.id}`, s.revealedAt);
     const i = st.i;
     const a = s.answers.p1[i], b = s.answers.p2[i];
     const same = a === b;
@@ -587,6 +745,7 @@ function whoResult(s) {
         ? `<p class="verdict center">${same ? `Vous êtes d’accord : c’est ${esc(name(a))} !` : 'Vous n’êtes pas d’accord. À vous d’en débattre…'}</p>
            <button class="btn primary" data-action="who-next" data-id="${s.id}">${i + 1 < n ? 'Question suivante' : 'Voir le bilan'}</button>`
         : `<button class="btn primary" data-action="who-reveal" data-id="${s.id}">Révéler</button>`}
+      ${shared && store.MODE !== 'local' ? `<p class="hint center">Ce que vous touchez s’affiche aussi chez ${esc(name(other(me())))}.</p>` : ''}
     `, { cls: 'play' });
   }
 
@@ -633,6 +792,7 @@ function knowList() {
 
 function knowPlay(s) {
   const turn = sessionTurn(s);
+  if (!turn && needsGate(s)) return sessionGate(s);
   if (!turn) return knowResult(s);
   const subj = s.subject;
   if (!turn.includes(me())) {
@@ -655,6 +815,7 @@ function knowPlay(s) {
 }
 
 function knowResult(s) {
+  if (s.v === 2) playReveal(`s-${s.id}`, s.revealedAt, () => burstOn('.hearts-row', 20));
   const subj = s.subject;
   const guesser = other(subj);
   const pts = knowScore(s);
@@ -684,7 +845,7 @@ function sessionList(list) {
   return `<h2 class="sub">Vos parties</h2><div class="sessions">` + list.slice(0, 20).map((s) => {
     const turn = sessionTurn(s);
     let status, cls = '';
-    if (!turn) {
+    if (!turn && needsGate(s)) { status = 'Prêts à découvrir vos réponses ?'; cls = 'turn'; } else if (!turn) {
       if (s.game === 'wyr') status = `${wyrScore(s)} % compatibles`;
       else if (s.game === 'who') status = s.seen?.[me()] ? `D’accord sur ${whoAgree(s)} sur ${s.items.length}` : 'Résultats à découvrir';
       else status = `${knowScore(s)} sur ${s.items.length} pour ${esc(name(other(s.subject)))}`;
@@ -987,7 +1148,7 @@ const actions = {
     });
   },
   'wyr-new'() {
-    const s = { id: uid(), game: 'wyr', createdAt: Date.now(), items: pickFresh('wyr', WYR.length, WYR_LEN), answers: { p1: [], p2: [] } };
+    const s = { id: uid(), v: 2, game: 'wyr', createdAt: Date.now(), items: pickFresh('wyr', WYR.length, WYR_LEN), answers: { p1: [], p2: [] } };
     update((st) => { st.sessions.push(s); });
     location.hash = `wyr-${s.id}`;
   },
@@ -1001,7 +1162,7 @@ const actions = {
     }), reduceMotion ? 0 : 260);
   },
   'who-new'() {
-    const s = { id: uid(), game: 'who', createdAt: Date.now(), items: pickFresh('who', WHO.length, WHO_LEN), answers: { p1: [], p2: [] }, seen: {} };
+    const s = { id: uid(), v: 2, game: 'who', createdAt: Date.now(), items: pickFresh('who', WHO.length, WHO_LEN), answers: { p1: [], p2: [] }, seen: {} };
     update((st) => { st.sessions.push(s); });
     location.hash = `who-${s.id}`;
   },
@@ -1014,7 +1175,36 @@ const actions = {
       if (arr.length < s.items.length) arr.push(el.dataset.p);
     }), reduceMotion ? 0 : 320);
   },
+  'ready-daily'() {
+    const k = dayKey();
+    if (store.MODE === 'local') {
+      store.setField(['daily', k, 'revealedAt'], Date.now());
+      store.setField(['daily', k, 'revealed'], true);
+      return;
+    }
+    store.setField(['daily', k, 'ready', me()], Date.now());
+    const d = getState().daily[k];
+    if (fresh(d?.ready?.[other(me())])) { store.setField(['daily', k, 'revealedAt'], Date.now()); store.setField(['daily', k, 'revealed'], true); }
+  },
+  'ready-session'(el) {
+    const id = el.dataset.id;
+    update((st) => {
+      const x = st.sessions.find((y) => y.id === id);
+      if (!x) return;
+      x.ready ||= {};
+      x.ready[st.me] = Date.now();
+      if (store.MODE === 'local' || fresh(x.ready[other(st.me)])) { x.revealed = true; x.revealedAt = Date.now(); }
+    });
+  },
+  nudge(el) { sendNudge(el.dataset.kind, el.dataset.href || ''); },
   'who-reveal'(el) {
+    const sx = getState().sessions.find((x) => x.id === el.dataset.id);
+    if (sx?.v === 2) {
+      const i = sx.rv?.i || 0;
+      update((st) => { const x = st.sessions.find((y) => y.id === sx.id); x.rv = { i, shown: true }; });
+      if (sx.answers.p1[i] === sx.answers.p2[i]) setTimeout(() => burstOn('.reveal-duo', 26), 450);
+      return;
+    }
     const r = revealOf(el.dataset.id);
     r.shown = true;
     render();
@@ -1023,6 +1213,17 @@ const actions = {
   },
   'who-next'(el) {
     const id = el.dataset.id;
+    const sx = getState().sessions.find((x) => x.id === id);
+    if (sx?.v === 2) {
+      const i = sx.rv?.i || 0;
+      update((st) => {
+        const x = st.sessions.find((y) => y.id === id);
+        x.rv = i + 1 < x.items.length ? { i: i + 1, shown: false } : { i, shown: true, done: true };
+        if (!x.rv.done) return;
+        x.seen = { p1: true, p2: true };
+      });
+      return;
+    }
     const r = revealOf(id);
     const s = getState().sessions.find((x) => x.id === id);
     if (r.i + 1 < s.items.length) { r.i++; r.shown = false; render(); return; }
@@ -1035,9 +1236,14 @@ const actions = {
       if (store.MODE === 'local') x.seen[other(st.me)] = true; // sur un seul téléphone, on regarde ensemble
     });
   },
-  'who-replay'(el) { reveals[el.dataset.id] = { i: 0, shown: false }; render(); },
+  'who-replay'(el) {
+    const sx = getState().sessions.find((x) => x.id === el.dataset.id);
+    if (sx?.v === 2) { counted.add(`s-${sx.id}`); update((st) => { const x = st.sessions.find((y) => y.id === sx.id); x.rv = { i: 0, shown: false }; }); return; }
+    reveals[el.dataset.id] = { i: 0, shown: false };
+    render();
+  },
   'know-new'(el) {
-    const s = { id: uid(), game: 'know', createdAt: Date.now(), subject: el.dataset.subject, items: pickFresh('know', KNOW.length, KNOW_LEN), answers: { subject: [], guess: [] } };
+    const s = { id: uid(), v: 2, game: 'know', createdAt: Date.now(), subject: el.dataset.subject, items: pickFresh('know', KNOW.length, KNOW_LEN), answers: { subject: [], guess: [] } };
     update((st) => { st.sessions.push(s); });
     location.hash = `know-${s.id}`;
   },
@@ -1088,10 +1294,13 @@ app.addEventListener('change', (e) => {
   const fn = actions[e.target.dataset?.change];
   if (fn) fn(e.target, e);
 });
+const NO_RESET = ['auth', 'join-code', 'delete-account', 'setup', 'rename'];
 app.addEventListener('submit', (e) => {
   e.preventDefault();
   const fn = actions[e.target.dataset.action];
-  if (fn) fn(e.target, e);
+  if (!fn) return;
+  fn(e.target, e);
+  if (!NO_RESET.includes(e.target.dataset.action)) e.target.reset(); // le formulaire envoyé repart vide
 });
 
 // ---------- Navigation (#daily, #wyr, #wyr-<id>, #know-<id>, #wheel, #scores, #reglages) ----------
@@ -1132,7 +1341,7 @@ function render() {
 
 const helpers = {
   esc, name, color, heart, avatar, shell, getState, update, me, other, dayKey, formatDate, dailyText,
-  isMyTurn, isDone, sessionTitle, computeScores, burst, burstOn, toast, uid, render, store, todayAgenda,
+  isMyTurn, isDone, needsGate, sessionTitle, computeScores, burst, burstOn, toast, uid, render, store, todayAgenda,
   get tap() { return tap; },
 };
 initCoupleViews(helpers);
@@ -1148,6 +1357,13 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch { /* non disponible ici */ }
 }
 subscribe(render);
+subscribe(() => { checkNudge(); checkReveals(); });
+// Présence : toutes les 40 s tant que l'app est ouverte, et l'écran « Prêts ? » se rafraîchit
+setInterval(() => store.touchPresence(), 40000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) store.touchPresence(); });
+setInterval(() => { if (document.querySelector('.gate, .presence')) render(); }, 15000);
+let presenceStarted = false;
+subscribe(() => { if (!presenceStarted && getState().me && store.MODE !== 'local') { presenceStarted = true; store.touchPresence(); } });
 store.onPhotos(() => { const r = routeParts().route; if (r === 'souvenirs') render(); });
 startSky(document.getElementById('sky'));
 render();
