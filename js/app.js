@@ -909,6 +909,10 @@ app.addEventListener('click', (e) => {
   }
   fn(el, e);
 });
+app.addEventListener('change', (e) => {
+  const fn = actions[e.target.dataset?.change];
+  if (fn) fn(e.target, e);
+});
 app.addEventListener('submit', (e) => {
   e.preventDefault();
   const fn = actions[e.target.dataset.action];
@@ -960,6 +964,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch { /* non disponible ici */ }
 }
 subscribe(render);
+store.onPhotos(() => { const r = routeParts().route; if (r === 'souvenirs') render(); });
 startSky(document.getElementById('sky'));
 render();
 store.init();

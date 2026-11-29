@@ -290,6 +290,7 @@ export function nousView() {
         <li><span class="f-n">${sc.agree === null ? '?' : sc.agree + ' %'}</span><span>d’accord en moyenne à Qui de nous deux</span></li>
         <li><span class="f-n">${sc.compat === null ? '?' : sc.compat + ' %'}</span><span>de compatibilité à Tu préfères</span></li>
         <li><span class="f-n">${(s.memories || []).length}</span><span>souvenirs dans le bocal</span></li>
+        <li><span class="f-n">${store().getPhotos().length}</span><span>photos dans votre album</span></li>
       </ul>
     </section>
 
@@ -350,49 +351,213 @@ setInterval(() => {
   if (el) el.textContent = liveCounterText();
 }, 1000);
 
-// ---------- Onglet Souvenirs ----------
+// ---------- Onglet Souvenirs : album photo + bocal ----------
+let souvTab = 'album';
 let drawn = null;
 let addingMemory = false;
-export function souvenirsView() {
-  const { esc, name, color, heart, getState, me } = h;
-  const list = (getState().memories || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.createdAt - a.createdAt);
-  const pick = drawn && list.find((m) => m.id === drawn);
-  h.shell(`
-    <h1 class="title">Le bocal à souvenirs</h1>
-    <p class="lead">Glissez-y les petits moments à ne pas oublier. Un soir de pluie, piochez-en un au hasard.</p>
+let viewer = null;        // id de la photo ouverte en grand
+let confirmPhotoDel = false;
+let uploading = null;     // { done, total }
+let memoryPhoto = null;   // photo compressée en attente pour un souvenir
 
+// Compresse une image du téléphone en JPEG léger (≈ 150 à 500 Ko)
+async function compress(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => {
+      const i = new Image();
+      i.onload = () => res(i);
+      i.onerror = () => rej(new Error('Cette image ne peut pas être lue.'));
+      i.src = url;
+    });
+    let max = 1280, q = .82, out = '';
+    for (let t = 0; t < 6; t++) {
+      const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * scale);
+      c.height = Math.round(img.naturalHeight * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      out = c.toDataURL('image/jpeg', q);
+      if (out.length < 600000) break;
+      max = Math.round(max * .8);
+      q = Math.max(.6, q - .06);
+    }
+    return out;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+const fileDay = (f) => h.dayKey(new Date(f.lastModified || Date.now()));
+const photoDate = (p) => (p.date ? parseDay(p.date) : new Date(p.createdAt));
+function monthLabel(d) {
+  const s = d.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+export function souvenirsView() {
+  const { esc } = h;
+  h.shell(`
+    <h1 class="title">Nos souvenirs</h1>
+    <div class="seg" role="tablist">
+      <button role="tab" aria-selected="${souvTab === 'album'}" data-action="souv-tab" data-v="album">Album</button>
+      <button role="tab" aria-selected="${souvTab === 'bocal'}" data-action="souv-tab" data-v="bocal">Bocal</button>
+    </div>
+    ${souvTab === 'album' ? albumBlock() : bocalBlock()}
+    ${viewer ? viewerBlock() : ''}
+  `, { back: false });
+  document.body.classList.toggle('noscroll', !!viewer);
+}
+
+function albumBlock() {
+  const { esc, name } = h;
+  const list = store().getPhotos().slice().sort((a, b) => photoDate(b) - photoDate(a) || b.createdAt - a.createdAt);
+  const groups = [];
+  list.forEach((p) => {
+    const label = monthLabel(photoDate(p));
+    if (!groups.length || groups.at(-1).label !== label) groups.push({ label, items: [] });
+    groups.at(-1).items.push(p);
+  });
+  return `
+    <label class="btn primary file-btn ${uploading ? 'busy' : ''}">
+      ${uploading ? `Envoi de la photo ${uploading.done + 1} sur ${uploading.total}…` : 'Ajouter des photos'}
+      <input type="file" accept="image/*" multiple data-change="add-photos" ${uploading ? 'disabled' : ''}>
+    </label>
+    ${groups.length ? groups.map((g) => `
+      <h2 class="sub">${esc(g.label)}</h2>
+      <div class="grid-ph">${g.items.map((p) => `
+        <button class="ph" data-action="open-photo" data-id="${p.id}" aria-label="Ouvrir la photo du ${photoDate(p).toLocaleDateString('fr-FR')}">
+          <img src="${p.data}" alt="" loading="lazy" decoding="async">
+        </button>`).join('')}</div>`).join('')
+      : `<div class="empty-album">${h.heart()}<p>Votre album est vide.<br>Ajoutez vos plus belles photos à deux.</p></div>`}`;
+}
+
+function viewerBlock() {
+  const { esc, name, color } = h;
+  const list = store().getPhotos().slice().sort((a, b) => photoDate(b) - photoDate(a) || b.createdAt - a.createdAt);
+  const i = list.findIndex((p) => p.id === viewer);
+  if (i < 0) { viewer = null; return ''; }
+  const p = list[i];
+  const mem = (h.getState().memories || []).find((m) => m.photoId === p.id);
+  return `
+    <div class="viewer" role="dialog" aria-label="Photo">
+      <div class="v-top">
+        <button class="v-btn" data-action="close-photo" aria-label="Fermer">×</button>
+        <span class="v-count">${i + 1} / ${list.length}</span>
+        <span class="v-spacer"></span>
+      </div>
+      <div class="v-img" data-swipe="1">
+        ${i > 0 ? `<button class="v-nav prev" data-action="nav-photo" data-id="${list[i - 1].id}" aria-label="Photo précédente">‹</button>` : ''}
+        <img src="${p.data}" alt="">
+        ${i < list.length - 1 ? `<button class="v-nav next" data-action="nav-photo" data-id="${list[i + 1].id}" aria-label="Photo suivante">›</button>` : ''}
+      </div>
+      <div class="v-info">
+        ${mem ? `<p class="v-cap">${esc(mem.text)}</p>` : ''}
+        <p class="hint">${photoDate(p).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}, ajoutée par <span style="color:${color(p.by)}">${esc(name(p.by))}</span></p>
+        ${confirmPhotoDel
+          ? `<div class="row-btns"><button class="btn danger" data-action="del-photo" data-id="${p.id}">Supprimer</button><button class="btn line" data-action="del-photo-no">Garder</button></div>`
+          : '<button class="link danger-link" data-action="del-photo-ask">Supprimer cette photo</button>'}
+      </div>
+    </div>`;
+}
+
+function bocalBlock() {
+  const { esc, name, color, me } = h;
+  const list = (h.getState().memories || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.createdAt - a.createdAt);
+  const pick = drawn && list.find((m) => m.id === drawn);
+  const photoOf = (m) => m.photoId && store().getPhotos().find((p) => p.id === m.photoId);
+  const pickPhoto = pick && photoOf(pick);
+  return `
+    <p class="lead">Glissez-y les petits moments à ne pas oublier. Un soir de pluie, piochez-en un au hasard.</p>
     <div class="jar-zone">
       <button class="jar" data-action="draw-memory" ${list.length ? '' : 'disabled'} aria-label="Piocher un souvenir">
         <svg viewBox="0 0 120 140" aria-hidden="true"><path class="jar-lid" d="M34 10h52v14H34z"/><path class="jar-body" d="M38 24h44v10c14 6 20 18 20 32v48c0 12-8 20-20 20H38c-12 0-20-8-20-20V66c0-14 6-26 20-32z"/>
         ${list.slice(0, 14).map((_, i) => `<path class="jar-h" transform="translate(${28 + (i * 23) % 60} ${118 - Math.floor(i / 3) * 14}) scale(.55)" d="M12 21s-6.7-4.3-9.3-8.1C.9 10.3 1.6 6.4 4.9 5.2c2.3-.8 4.6.2 5.9 2.1l1.2 1.6 1.2-1.6c1.3-1.9 3.6-2.9 5.9-2.1 3.3 1.2 4 5.1 2.2 7.7C18.7 16.7 12 21 12 21z" style="fill:${i % 2 ? 'var(--gold)' : 'var(--rose)'}"/>`).join('')}</svg>
         <span>${list.length ? 'Piocher un souvenir' : 'Le bocal est vide'}</span>
       </button>
-      ${pick ? `<article class="answer drawn" style="--c:${color(pick.by)}"><p>${esc(pick.text)}</p><span class="sign">${pick.date ? longDate(parseDay(pick.date)) + ', ' : ''}glissé par ${esc(name(pick.by))}</span></article>` : ''}
+      ${pick ? `<article class="answer drawn" style="--c:${color(pick.by)}">
+        ${pickPhoto ? `<button class="mem-ph" data-action="open-photo" data-id="${pickPhoto.id}"><img src="${pickPhoto.data}" alt=""></button>` : ''}
+        <p>${esc(pick.text)}</p><span class="sign">${pick.date ? longDate(parseDay(pick.date)) + ', ' : ''}glissé par ${esc(name(pick.by))}</span></article>` : ''}
     </div>
 
     ${addingMemory
       ? `<form class="write" data-action="add-memory">
           <textarea name="text" rows="4" required maxlength="500" placeholder="Le jour où on a raté le train et fini à la plage…"></textarea>
           <label>Quand ? (facultatif)<input type="date" name="date" max="${h.dayKey()}"></label>
+          <label class="btn line file-btn">${memoryPhoto ? 'Photo ajoutée, changer' : 'Ajouter une photo (facultatif)'}<input type="file" accept="image/*" data-change="memory-photo"></label>
+          ${memoryPhoto ? `<img class="mem-preview" src="${memoryPhoto.data}" alt="">` : ''}
           <div class="row-btns"><button class="btn primary" type="submit">Glisser dans le bocal</button><button type="button" class="btn line" data-action="memory-form" data-v="0">Annuler</button></div>
         </form>`
       : '<button class="btn primary" data-action="memory-form" data-v="1">Ajouter un souvenir</button>'}
 
-    ${list.length ? `<h2 class="sub">Tous vos souvenirs</h2><ul class="recap mem-list">${list.map((m) => `
-      <li><span class="r-q">${m.date ? longDate(parseDay(m.date)) : 'Sans date'}, par ${esc(name(m.by))}</span>
-      <span class="r-a">${esc(m.text)}</span>
-      ${m.by === me() || store().MODE === 'local' ? `<button class="link danger-link" data-action="del-memory" data-id="${m.id}">Retirer</button>` : ''}</li>`).join('')}</ul>` : ''}
-  `, { back: false });
+    ${list.length ? `<h2 class="sub">Tous vos souvenirs</h2><ul class="recap mem-list">${list.map((m) => {
+      const ph = photoOf(m);
+      return `<li>
+        ${ph ? `<button class="mem-thumb" data-action="open-photo" data-id="${ph.id}" aria-label="Voir la photo"><img src="${ph.data}" alt="" loading="lazy"></button>` : ''}
+        <span class="r-q">${m.date ? longDate(parseDay(m.date)) : 'Sans date'}, par ${esc(name(m.by))}</span>
+        <span class="r-a">${esc(m.text)}</span>
+        ${m.by === me() || store().MODE === 'local' ? `<button class="link danger-link" data-action="del-memory" data-id="${m.id}">Retirer</button>` : ''}</li>`;
+    }).join('')}</ul>` : ''}`;
 }
 
 export const souvenirsActions = {
-  'memory-form'(el) { addingMemory = el.dataset.v === '1'; h.render(); },
-  'add-memory'(form) {
+  'souv-tab'(el) { souvTab = el.dataset.v; h.render(); },
+  'memory-form'(el) { addingMemory = el.dataset.v === '1'; memoryPhoto = null; h.render(); },
+  async 'add-photos'(input) {
+    const files = [...input.files].filter((f) => f.type.startsWith('image/') || /\.(heic|heif|jpe?g|png|webp)$/i.test(f.name));
+    input.value = '';
+    if (!files.length) return;
+    uploading = { done: 0, total: files.length };
+    h.render();
+    let failed = 0;
+    for (const f of files) {
+      try {
+        const data = await compress(f);
+        await store().addPhoto({ id: h.uid(), data, by: h.me(), date: fileDay(f), createdAt: Date.now() });
+      } catch (e) {
+        failed++;
+      }
+      uploading.done++;
+      h.render();
+    }
+    uploading = null;
+    h.render();
+    if (failed) h.toast(`${failed} photo${failed > 1 ? 's' : ''} n’a pas pu être ajoutée`);
+    else { h.toast(files.length > 1 ? `${files.length} photos ajoutées` : 'Photo ajoutée'); h.burst(window.innerWidth / 2, 200, 20); }
+  },
+  async 'memory-photo'(input) {
+    const f = input.files[0];
+    input.value = '';
+    if (!f) return;
+    try {
+      memoryPhoto = { data: await compress(f), date: fileDay(f) };
+    } catch (e) {
+      h.toast(e.message);
+    }
+    // on garde le texte déjà tapé
+    const form = document.querySelector('form[data-action=add-memory]');
+    const keep = form && { text: form.text.value, date: form.date.value };
+    h.render();
+    const nf2 = document.querySelector('form[data-action=add-memory]');
+    if (keep && nf2) { nf2.text.value = keep.text; nf2.date.value = keep.date; }
+  },
+  async 'add-memory'(form) {
     const f = new FormData(form);
     const text = f.get('text').trim();
     if (!text) return;
+    const btn = form.querySelector('[type=submit]');
+    btn.disabled = true;
     const m = { id: h.uid(), text, date: f.get('date') || '', by: h.me(), createdAt: Date.now() };
+    if (memoryPhoto) {
+      const pid = h.uid();
+      try {
+        await store().addPhoto({ id: pid, data: memoryPhoto.data, by: h.me(), date: m.date || memoryPhoto.date, createdAt: Date.now() });
+        m.photoId = pid;
+      } catch {
+        h.toast('La photo n’a pas pu être ajoutée');
+      }
+    }
     addingMemory = false;
+    memoryPhoto = null;
     drawn = m.id;
     h.update((s) => { (s.memories ||= []).push(m); });
     h.burst(window.innerWidth / 2, 260, 22);
@@ -410,7 +575,38 @@ export const souvenirsActions = {
     if (drawn === el.dataset.id) drawn = null;
     h.update((s) => { s.memories = (s.memories || []).filter((x) => x.id !== el.dataset.id); });
   },
+  'open-photo'(el) { viewer = el.dataset.id; confirmPhotoDel = false; h.render(); },
+  'nav-photo'(el) { viewer = el.dataset.id; confirmPhotoDel = false; h.render(); },
+  'close-photo'() { viewer = null; confirmPhotoDel = false; h.render(); },
+  'del-photo-ask'() { confirmPhotoDel = true; h.render(); },
+  'del-photo-no'() { confirmPhotoDel = false; h.render(); },
+  async 'del-photo'(el) {
+    const id = el.dataset.id;
+    const list = store().getPhotos().slice().sort((a, b) => photoDate(b) - photoDate(a) || b.createdAt - a.createdAt);
+    const i = list.findIndex((p) => p.id === id);
+    viewer = list[i + 1]?.id || list[i - 1]?.id || null;
+    confirmPhotoDel = false;
+    try { await store().deletePhoto(id); h.toast('Photo supprimée'); } catch { h.toast('Suppression impossible pour le moment'); }
+    h.render();
+  },
 };
+
+// Balayer pour changer de photo, Échap pour fermer
+let touchX = null;
+document.addEventListener('touchstart', (e) => { if (e.target.closest('[data-swipe]')) touchX = e.touches[0].clientX; }, { passive: true });
+document.addEventListener('touchend', (e) => {
+  if (touchX === null) return;
+  const dx = e.changedTouches[0].clientX - touchX;
+  touchX = null;
+  if (Math.abs(dx) < 50) return;
+  document.querySelector(`.v-nav.${dx < 0 ? 'next' : 'prev'}`)?.click();
+});
+document.addEventListener('keydown', (e) => {
+  if (!viewer) return;
+  if (e.key === 'Escape') souvenirsActions['close-photo']();
+  if (e.key === 'ArrowRight') document.querySelector('.v-nav.next')?.click();
+  if (e.key === 'ArrowLeft') document.querySelector('.v-nav.prev')?.click();
+});
 
 // ---------- Confidentialité ----------
 export function privacyView() {
@@ -419,12 +615,12 @@ export function privacyView() {
     <div class="legal">
       <p class="hint">Dernière mise à jour : novembre 2026</p>
       <h2 class="sub">Ce que l’app enregistre</h2>
-      <p>Ton prénom, ton adresse e-mail (pour te connecter), et ce que vous créez à deux : réponses aux questions, parties, humeurs, dates, profils et souvenirs.</p>
+      <p>Ton prénom, ton adresse e-mail (pour te connecter), et ce que vous créez à deux : réponses aux questions, parties, humeurs, dates, profils, souvenirs et photos de l’album.</p>
       <h2 class="sub">Qui peut le voir</h2>
       <p>Uniquement vous deux. Les données sont stockées chez Google Firebase (serveurs en Europe) et protégées par des règles qui limitent l’accès aux deux membres du couple. Elles ne sont ni vendues ni partagées.</p>
       <h2 class="sub">Publicité et suivi</h2>
       <p>L’app ne contient aucune publicité et ne suit pas ton activité dans d’autres apps ou sites.</p>
       <h2 class="sub">Tes droits</h2>
-      <p>Tu peux modifier tes informations à tout moment, et supprimer ton compte depuis les Réglages : ton compte et ta place dans le couple sont alors effacés. Si vous partez tous les deux, toutes vos données sont supprimées.</p>
+      <p>Tu peux modifier tes informations et supprimer une photo à tout moment, et supprimer ton compte depuis les Réglages : ton compte et ta place dans le couple sont alors effacés. Si vous partez tous les deux, toutes vos données et photos sont supprimées.</p>
     </div>`);
 }

@@ -18,6 +18,17 @@ function emptyData() {
 }
 
 let state = { ...emptyData(), me: 'p1' };
+
+// ---------- Photos (album) ----------
+// Les photos sont compressées et rangées à part : couples/{COUPLE_ID}/photos/{id} dans Firestore,
+// ou IndexedDB en mode local. (Firebase Storage demanderait le forfait payant Blaze.)
+let photos = [];
+let photoUnsub = null;
+const photoListeners = new Set();
+export const getPhotos = () => photos;
+export function onPhotos(l) { photoListeners.add(l); }
+const emitPhotos = () => photoListeners.forEach((l) => l(photos));
+const byNewest = (a, b) => b.createdAt - a.createdAt;
 let fb = null;
 let unsubDoc = null;
 let pendingName = '';
@@ -39,6 +50,7 @@ export async function init() {
     auth.ready = true;
     auth.joined = true;
     emit();
+    loadLocalPhotos();
     return;
   }
   try {
@@ -56,12 +68,17 @@ export async function init() {
     auth.ready = true;
     auth.joined = true;
     emit();
+    loadLocalPhotos();
     return;
   }
 
   fb.A.onAuthStateChanged(fb.auth, async (u) => {
     unsubDoc?.();
     unsubDoc = null;
+    photoUnsub?.();
+    photoUnsub = null;
+    photos = [];
+    emitPhotos();
     auth.user = u;
     auth.error = '';
     auth.joined = false;
@@ -89,6 +106,11 @@ export async function init() {
       auth.error = message(e);
       emit();
     });
+    const col = fb.F.collection(fb.db, 'couples', COUPLE_ID, 'photos');
+    photoUnsub = fb.F.onSnapshot(fb.F.query(col, fb.F.orderBy('createdAt', 'desc')), (snap) => {
+      photos = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      emitPhotos();
+    }, () => { /* pas encore membre ou hors ligne */ });
   });
 }
 
@@ -148,9 +170,56 @@ export async function resetAll() {
     state = { ...emptyData(), me: 'p1' };
     saveLocal();
     emit();
+    try { await idbReq('readwrite', (st) => st.clear()); } catch { /* rien */ }
+    photos = [];
+    emitPhotos();
     return;
   }
-  await update((s) => { s.daily = {}; s.sessions = []; s.wheels = {}; });
+  await update((s) => { s.daily = {}; s.sessions = []; s.wheels = {}; s.couple = {}; s.profiles = {}; s.moods = {}; s.memories = []; });
+  await Promise.all(photos.map((p) => deletePhoto(p.id)));
+}
+
+export async function addPhoto(p) {
+  if (MODE === 'local') {
+    await idbPut(p);
+    photos = [p, ...photos].sort(byNewest);
+    emitPhotos();
+    return;
+  }
+  await fb.F.setDoc(fb.F.doc(fb.db, 'couples', COUPLE_ID, 'photos', p.id), p);
+}
+export async function deletePhoto(id) {
+  if (MODE === 'local') {
+    await idbDel(id);
+    photos = photos.filter((x) => x.id !== id);
+    emitPhotos();
+    return;
+  }
+  await fb.F.deleteDoc(fb.F.doc(fb.db, 'couples', COUPLE_ID, 'photos', id));
+}
+
+// IndexedDB pour les photos en mode local
+function idb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('nous-deux', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('photos', { keyPath: 'id' });
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function idbReq(mode, fn) {
+  const db = await idb();
+  return new Promise((res, rej) => {
+    const q = fn(db.transaction('photos', mode).objectStore('photos'));
+    q.onsuccess = () => res(q.result);
+    q.onerror = () => rej(q.error);
+  });
+}
+const idbPut = (p) => idbReq('readwrite', (st) => st.put(p));
+const idbDel = (id) => idbReq('readwrite', (st) => st.delete(id));
+async function loadLocalPhotos() {
+  try { photos = (await idbReq('readonly', (st) => st.getAll())).sort(byNewest); } catch { photos = []; }
+  emitPhotos();
 }
 
 // ---------- Comptes ----------
@@ -177,6 +246,12 @@ export async function deleteAccount(password) {
   const u = fb.auth.currentUser;
   const cred = fb.A.EmailAuthProvider.credential(u.email, password);
   await fb.A.reauthenticateWithCredential(u, cred);
+  // Si l'autre est déjà parti, on efface aussi toutes les photos avant de quitter
+  const snap0 = await fb.F.getDoc(fb.ref);
+  if (snap0.exists() && (snap0.data().uids || []).filter((x) => x !== u.uid).length === 0) {
+    const all = await fb.F.getDocs(fb.F.collection(fb.db, 'couples', COUPLE_ID, 'photos'));
+    await Promise.all(all.docs.map((d) => fb.F.deleteDoc(d.ref)));
+  }
   await fb.F.runTransaction(fb.db, async (tx) => {
     const snap = await tx.get(fb.ref);
     if (!snap.exists()) return;
@@ -190,6 +265,8 @@ export async function deleteAccount(password) {
   });
   unsubDoc?.();
   unsubDoc = null;
+  photoUnsub?.();
+  photoUnsub = null;
   await fb.A.deleteUser(u);
 }
 

@@ -21,5 +21,19 @@ service cloud.firestore {
 
       allow list, delete: if false;
     }
+
+    // Album photo : chaque photo compressée est un document à part
+    match /couples/{coupleId}/photos/{photoId} {
+      function member() {
+        return request.auth != null
+          && request.auth.uid in get(/databases/$(database)/documents/couples/$(coupleId)).data.uids;
+      }
+      allow read, delete: if member();
+      allow create: if member()
+        && request.resource.data.data is string
+        && request.resource.data.data.size() < 900000
+        && request.resource.data.by in ['p1', 'p2'];
+      allow update: if false;
+    }
   }
 }
