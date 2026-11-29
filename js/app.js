@@ -1073,6 +1073,10 @@ const helpers = {
 initCoupleViews(helpers);
 initAgendaViews(helpers);
 window.addEventListener('hashchange', render);
+// À minuit pile, l'app passe au nouveau jour (question, humeur…) même si elle reste ouverte
+let lastDay = dayKey();
+setInterval(() => { if (dayKey() !== lastDay) { lastDay = dayKey(); render(); } }, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && dayKey() !== lastDay) { lastDay = dayKey(); render(); } });
 window.addEventListener('online', render);
 window.addEventListener('offline', render);
 if ('serviceWorker' in navigator && location.protocol === 'https:') {

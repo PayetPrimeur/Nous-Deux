@@ -154,7 +154,7 @@ export function todayView() {
     </a>
 
     <section>
-      <h2 class="sub">Ton humeur</h2>
+      <h2 class="sub">Ton humeur du jour</h2>
       <div class="moods" role="group" aria-label="Choisis ton humeur">
         ${MOODS.map((m, i) => `<button class="mood ${myMood === i ? 'on' : ''}" aria-pressed="${myMood === i}" data-action="mood" data-i="${i}"><span class="m-e">${m.e}</span><span class="m-l">${m.l}</span></button>`).join('')}
       </div>
