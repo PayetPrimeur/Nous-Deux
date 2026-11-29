@@ -204,7 +204,8 @@ export function playView() {
     </a>`;
   h.shell(`
     <h1 class="title">Ce soir, on joue à…</h1>
-    ${h.liveBanner() || `<a href="#soiree" class="live-card">
+    ${h.liveBanner()}
+    ${h.getState().live?.kind !== 'tier' && h.getState().live && h.getState().live.status !== 'done' ? '' : `<a href="#soiree" class="live-card" data-action="${h.getState().live?.kind === 'tier' ? 'soiree-new' : ''}">
       <span class="lc-kicker">En direct, à deux</span>
       <span class="lc-title">Soirée à deux</span>
       <span class="lc-desc">20 minutes en même temps sur vos deux téléphones : paris, débats, tier list… et un gage pour le perdant.</span>

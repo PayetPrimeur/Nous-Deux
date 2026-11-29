@@ -131,9 +131,10 @@ function totals(L, upto = L.rounds.length) {
 }
 
 // ---------- Écrans ----------
+let wantSoiree = false;
 export function liveView() {
   const L = h.getState().live;
-  if (!L || L.status === 'over') return startScreen();
+  if (!L || L.status === 'over' || (wantSoiree && L.kind === 'tier')) return startScreen();
   if (L.status === 'lobby') return lobbyScreen(L);
   if (L.status === 'done') return doneScreen(L);
   if (L.phase === 'intro') return introScreen(L);
@@ -500,7 +501,9 @@ const live = (st) => st.live;
 function mut(fn) { h.update((st) => { if (st.live) fn(st.live, st); }); }
 
 export const liveActions = {
+  'soiree-new'() { wantSoiree = true; location.hash = 'soiree'; h.render(); },
   'live-start'() {
+    wantSoiree = false;
     const L = { id: h.uid(), by: h.me(), startedAt: Date.now(), status: 'lobby', joined: { [h.me()]: Date.now() }, rounds: buildRounds(), i: 0, phase: 'intro', ans: {}, votes: {} };
     if (h.store.MODE === 'local') { L.status = 'playing'; L.joined = { p1: 1, p2: 1 }; }
     h.update((st) => { st.live = L; });
@@ -591,6 +594,7 @@ export const liveActions = {
   },
   'live-quit'() { const k = h.getState().live?.kind; h.update((st) => { st.live = null; }); location.hash = k === 'tier' ? 'tier' : 'jouer'; },
   'tier-start'(el) {
+    wantSoiree = false;
     const v = el.dataset.k;
     const used = new Set((h.getState().tierlists || []).map((t) => t.q));
     const pool = TIERLISTS.map((_, i) => i).filter((i) => !used.has(TIERLISTS[i].q));
