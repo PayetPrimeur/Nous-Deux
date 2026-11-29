@@ -250,7 +250,9 @@ export async function update(fn) {
     await fb.F.runTransaction(fb.db, async (tx) => {
       const snap = await tx.get(fb.ref);
       const st = { ...emptyData(), ...snap.data(), me: state.me };
+      const before = JSON.stringify(st);
       fn(st);
+      if (JSON.stringify(st) === before) return; // rien n'a changé : on n'écrit pas (évite les boucles)
       delete st.me;
       tx.set(fb.ref, st);
     });

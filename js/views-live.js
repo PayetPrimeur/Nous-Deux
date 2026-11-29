@@ -340,6 +340,7 @@ function tierPlay(L, r, i) {
     ${zone}
     ${tierBoard(L, r, i)}`;
 }
+let tierBusy = '';
 // Avance la tier list quand les deux ont voté (exécuté chez les deux, de façon idempotente)
 function tierTick(L) {
   const r = L.rounds?.[L.i];
@@ -349,6 +350,10 @@ function tierTick(L) {
   const both = (o) => Number.isInteger(o?.p1) && Number.isInteger(o?.p2);
   if ((T.stage === 'vote' && both(T.v)) || (T.stage === 'agree' && both(T.a) && T.a.p1 === T.a.p2)) {
     const k = T.k;
+    const tag = `${L.id}-${i}-${k}-${T.stage}`;
+    if (tierBusy === tag) return; // une seule avancée à la fois
+    tierBusy = tag;
+    setTimeout(() => { if (tierBusy === tag) tierBusy = ''; }, 4000);
     mut((X, st) => {
       const Y = X.tl?.[i];
       if (!Y || Y.k !== k || X.i !== i) return;
