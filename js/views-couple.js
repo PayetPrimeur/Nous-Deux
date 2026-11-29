@@ -38,31 +38,60 @@ function nextYearly(month, day, from) {
   if (d < from) d = new Date(from.getFullYear() + 1, month, day);
   return d;
 }
-export function milestones() {
+// Toutes les dates (les vôtres + automatiques) entre deux jours inclus
+export const AUTO_KINDS = [
+  ['days', 'Les jalons de jours ensemble (1 000 jours…)'],
+  ['anniv', 'Votre anniversaire de couple'],
+  ['birthday', 'Vos anniversaires (depuis vos profils)'],
+  ['fete', 'La Saint-Valentin'],
+];
+export const autoOn = (kind) => h.getState().autoDates?.[kind] !== false;
+export function allEvents() {
   const s = h.getState();
-  const t = today0();
+  const list = [...(s.events || [])];
+  const next = s.couple?.next; // ancien « prochain moment »
+  if (next?.date) list.push({ id: '_next', label: next.label, date: next.date });
+  return list;
+}
+export function datesBetween(from, to) {
+  const s = h.getState();
   const out = [];
-  const since = s.couple?.since ? parseDay(s.couple.since) : null;
-  if (since && since <= t) {
-    const days = daysBetween(since, t);
-    const steps = [...DAY_STEPS];
-    for (let n = 11000; n <= 40000; n += 1000) steps.push(n);
-    steps.filter((n) => n >= days).slice(0, 2).forEach((n) => {
-      const d = new Date(since); d.setDate(d.getDate() + n);
-      out.push({ date: d, label: `${nf(n)} jours ensemble`, kind: 'days' });
-    });
-    const anniv = nextYearly(since.getMonth(), since.getDate(), t);
-    const years = anniv.getFullYear() - since.getFullYear();
-    if (years > 0) out.push({ date: anniv, label: `${plural(years, 'an')} ensemble`, kind: 'anniv' });
-  }
-  out.push({ date: nextYearly(1, 14, t), label: 'Saint-Valentin', kind: 'fete' });
-  ['p1', 'p2'].forEach((p) => {
-    const b = s.profiles?.[p]?.birthday;
-    if (b) { const bd = parseDay(b); out.push({ date: nextYearly(bd.getMonth(), bd.getDate(), t), label: `Anniversaire de ${h.name(p)}`, kind: 'birthday' }); }
+  allEvents().forEach((e) => {
+    const d = parseDay(e.date);
+    if (d >= from && d <= to) out.push({ ...e, date: d, key: e.date, kind: 'event' });
   });
-  const next = s.couple?.next;
-  if (next?.date && parseDay(next.date) >= t) out.push({ date: parseDay(next.date), label: next.label, kind: 'next' });
-  return out.map((m) => ({ ...m, in: daysBetween(t, m.date) })).sort((a, b) => a.date - b.date);
+  const since = s.couple?.since ? parseDay(s.couple.since) : null;
+  const yearly = (month, day, label, kind) => {
+    for (let y = from.getFullYear(); y <= to.getFullYear(); y++) {
+      const d = new Date(y, month, day);
+      if (d >= from && d <= to) out.push({ date: d, label: typeof label === 'function' ? label(y) : label, kind, auto: true });
+    }
+  };
+  if (since) {
+    if (autoOn('days')) {
+      const steps = [...DAY_STEPS];
+      for (let n = 11000; n <= 40000; n += 1000) steps.push(n);
+      steps.forEach((n) => {
+        const d = new Date(since); d.setDate(d.getDate() + n);
+        if (d >= from && d <= to) out.push({ date: d, label: `${nf(n)} jours ensemble`, kind: 'days', auto: true });
+      });
+    }
+    if (autoOn('anniv')) {
+      yearly(since.getMonth(), since.getDate(), (y) => `${plural(y - since.getFullYear(), 'an')} ensemble`, 'anniv');
+      for (let i = out.length - 1; i >= 0; i--) if (out[i].kind === 'anniv' && out[i].date <= since) out.splice(i, 1);
+    }
+  }
+  if (autoOn('fete')) yearly(1, 14, 'Saint-Valentin', 'fete');
+  if (autoOn('birthday')) ['p1', 'p2'].forEach((p) => {
+    const b = s.profiles?.[p]?.birthday;
+    if (b) { const bd = parseDay(b); yearly(bd.getMonth(), bd.getDate(), `Anniversaire de ${h.name(p)}`, 'birthday'); }
+  });
+  return out.sort((a, b) => a.date - b.date || (a.time || '').localeCompare(b.time || ''));
+}
+export function milestones() {
+  const t = today0();
+  const end = new Date(t); end.setDate(end.getDate() + 400);
+  return datesBetween(t, end).map((m) => ({ ...m, in: daysBetween(t, m.date) }));
 }
 
 // ---------- Humeurs ----------
@@ -105,7 +134,17 @@ export function todayView() {
       <a href="#nous" class="days-chip">${heart()} ${days !== null && days >= 0 ? `${nf(days)} ${days > 1 ? 'jours' : 'jour'} ensemble` : 'Ajoutez votre date de début'}</a>
     </section>
 
-    ${todayMs.map((m) => `<div class="celebrate">${heart()} <span>Aujourd’hui : <b>${esc(m.label)}</b></span></div>`).join('')}
+    ${todayMs.filter((m) => m.auto).map((m) => `<div class="celebrate">${heart()} <span>Aujourd’hui : <b>${esc(m.label)}</b></span></div>`).join('')}
+    ${(() => {
+      const ag = h.todayAgenda();
+      const evs = ag.items.filter((m) => !m.auto);
+      if (!evs.length && !ag.todoCount) return '';
+      return `<a href="#agenda" class="ag-today">
+        <span class="kicker">Aujourd’hui dans l’agenda</span>
+        ${evs.map((m) => `<span class="ag-line">${m.time ? `<b>${esc(m.time)}</b> ` : ''}${esc(m.label)}</span>`).join('')}
+        ${ag.todoCount ? `<span class="ag-line muted-line">${ag.todoCount} chose${ag.todoCount > 1 ? 's' : ''} à faire pour toi ou pour vous deux</span>` : ''}
+      </a>`;
+    })()}
 
     <a href="#daily" class="letter ${letterState}">
       <span class="seal">${heart()}</span>
@@ -215,18 +254,6 @@ export function nousView() {
       <p class="hint center">Touche le compteur pour changer d’affichage. <button class="link" data-action="nous-edit" data-e="since">Modifier la date</button></p>`;
   }
 
-  const next = c.next;
-  const nextBlock = nousEdit === 'next'
-    ? `<form class="panel" data-action="set-next">
-        <label>Quoi ?<input name="label" required maxlength="40" value="${esc(next?.label || '')}" placeholder="Week-end à Rome"></label>
-        <label>Quand ?<input type="date" name="date" required min="${todayKeyStr}" value="${esc(next?.date || '')}"></label>
-        <div class="row-btns"><button class="btn primary" type="submit">Enregistrer</button><button type="button" class="btn line" data-action="nous-edit" data-e="">Annuler</button></div>
-        ${next ? '<button type="button" class="link danger-link" data-action="clear-next">Retirer ce moment</button>' : ''}
-      </form>`
-    : next?.date && parseDay(next.date) >= t
-      ? `<button class="next-card" data-action="nous-edit" data-e="next"><span class="n-in">${inDays(daysBetween(t, parseDay(next.date)))}</span><span class="n-label">${esc(next.label)}</span><span class="hint">${longDate(parseDay(next.date))}</span></button>`
-      : `<button class="btn line" data-action="nous-edit" data-e="next">Ajouter notre prochain moment à deux</button>`;
-
   const dates = (c.dates || []).slice().sort((a, b) => a.date.localeCompare(b.date));
   const timeline = [
     ...(since ? [{ id: '_since', label: 'Le début de notre histoire', date: c.since, fixed: true }] : []),
@@ -258,14 +285,10 @@ export function nousView() {
     ${counter}
 
     <section>
-      <h2 class="sub">Notre prochain moment</h2>
-      ${nextBlock}
-    </section>
-
-    ${ms.length ? `<section>
       <h2 class="sub">Les prochaines dates</h2>
-      <ul class="facts ms-list">${ms.map((m) => `<li class="${m.in === 0 ? 'today' : ''}"><span class="f-n">${m.in === 0 ? heart() : nf(m.in)}</span><span><b>${esc(m.label)}</b><br>${m.in === 0 ? 'C’est aujourd’hui !' : `${m.in === 1 ? 'demain' : `dans ${m.in} jours`}, le ${shortDate(m.date)}`}</span></li>`).join('')}</ul>
-    </section>` : ''}
+      ${ms.length ? `<ul class="facts ms-list">${ms.map((m) => `<li class="${m.in === 0 ? 'today' : ''}"><span class="f-n">${m.in === 0 ? heart() : nf(m.in)}</span><span><b>${esc(m.label)}</b><br>${m.in === 0 ? 'C’est aujourd’hui !' : `${m.in === 1 ? 'demain' : `dans ${m.in} jours`}, le ${shortDate(m.date)}`}${m.time ? ` à ${esc(m.time)}` : ''}</span></li>`).join('')}</ul>` : '<p class="empty">Rien de prévu pour l’instant.</p>'}
+      <a class="btn line" href="#agenda">Ajouter ou modifier des dates</a>
+    </section>
 
     <section>
       <h2 class="sub">Notre histoire</h2>

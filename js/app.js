@@ -1,6 +1,7 @@
 import * as store from './store.js';
 import { DAILY, WYR, KNOW, WHO, WHEEL_PRESETS } from './data.js';
 import { startSky } from './sky.js';
+import { initAgendaViews, agendaView, agendaActions, todayAgenda } from './views-agenda.js';
 import { initCoupleViews, todayView, playView, nousView, souvenirsView, privacyView, nousActions, souvenirsActions } from './views-couple.js';
 
 const { getState, update, subscribe, auth } = store;
@@ -153,9 +154,10 @@ const TAB_ICONS = {
   today: '<path d="M20.5 13.2A8.5 8.5 0 1 1 10.8 3.5a6.6 6.6 0 0 0 9.7 9.7z"/>',
   play: '<rect x="3.5" y="3.5" width="17" height="17" rx="4"/><circle cx="8.5" cy="8.5" r="1.3"/><circle cx="15.5" cy="15.5" r="1.3"/><circle cx="12" cy="12" r="1.3"/>',
   nous: `<path d="${HEART_PATH}"/>`,
+  agenda: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M12 13.2c-.9-1.1-2.7-.6-2.7.8 0 1.3 2.7 2.8 2.7 2.8s2.7-1.5 2.7-2.8c0-1.4-1.8-1.9-2.7-.8z" fill="currentColor" stroke="none"/>',
   souvenirs: '<path d="M8 3h8M9 3v3.2C6.8 7.3 6 9.2 6 11v7a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-7c0-1.8-.8-3.7-3-4.8V3"/><path d="M9.5 14.5h5"/>',
 };
-const TABS = [['today', '', 'Aujourd’hui'], ['play', 'jouer', 'Jouer'], ['nous', 'nous', 'Nous'], ['souvenirs', 'souvenirs', 'Souvenirs']];
+const TABS = [['today', '', 'Aujourd’hui'], ['play', 'jouer', 'Jouer'], ['agenda', 'agenda', 'Agenda'], ['nous', 'nous', 'Nous'], ['souvenirs', 'souvenirs', 'Souvenirs']];
 const GAME_ROUTES = ['wyr', 'know', 'who', 'wheel', 'scores'];
 function routeParts() {
   const hash = location.hash.replace(/^#/, '');
@@ -165,6 +167,7 @@ function activeTab(route) {
   if (route === '' || route === 'daily') return 'today';
   if (route === 'jouer' || GAME_ROUTES.includes(route)) return 'play';
   if (route === 'nous') return 'nous';
+  if (route === 'agenda') return 'agenda';
   if (route === 'souvenirs') return 'souvenirs';
   return null;
 }
@@ -848,6 +851,7 @@ const actions = {
   retry() { location.reload(); },
   ...nousActions,
   ...souvenirsActions,
+  ...agendaActions,
   'delete-ask'() { confirmDelete = true; render(); },
   'delete-no'() { confirmDelete = false; render(); },
   async 'delete-account'(form) {
@@ -1054,17 +1058,20 @@ function render() {
     case 'reglages': return settingsView();
     case 'jouer': return playView();
     case 'nous': return nousView();
+    case 'agenda': return agendaView();
     case 'souvenirs': return souvenirsView();
     case 'confidentialite': return privacyView();
     default: return todayView();
   }
 }
 
-initCoupleViews({
+const helpers = {
   esc, name, color, heart, avatar, shell, getState, update, me, other, dayKey, formatDate, dailyText,
-  isMyTurn, isDone, sessionTitle, computeScores, burst, burstOn, toast, uid, render, store,
+  isMyTurn, isDone, sessionTitle, computeScores, burst, burstOn, toast, uid, render, store, todayAgenda,
   get tap() { return tap; },
-});
+};
+initCoupleViews(helpers);
+initAgendaViews(helpers);
 window.addEventListener('hashchange', render);
 window.addEventListener('online', render);
 window.addEventListener('offline', render);
