@@ -1,0 +1,430 @@
+// Onglets « Aujourd'hui », « Jouer », « Nous », « Souvenirs » et page Confidentialité.
+// Les fonctions utilitaires sont fournies par app.js via init().
+
+let h; // outils partagés (esc, name, color, avatar, heart, shell, getState, me, other…)
+export function initCoupleViews(helpers) { h = helpers; }
+
+// ---------- Dates ----------
+export const parseDay = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
+export const today0 = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
+export const daysBetween = (a, b) => Math.round((b - a) / 86400000);
+export const nf = (n) => n.toLocaleString('fr-FR');
+const plural = (n, one, many = one + 's') => `${nf(n)} ${n > 1 ? many : one}`;
+const longDate = (d) => d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+const shortDate = (d) => d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
+
+function ymd(from, to) {
+  let y = to.getFullYear() - from.getFullYear();
+  let m = to.getMonth() - from.getMonth();
+  let d = to.getDate() - from.getDate();
+  if (d < 0) { m--; d += new Date(to.getFullYear(), to.getMonth(), 0).getDate(); }
+  if (m < 0) { y--; m += 12; }
+  return { y, m, d };
+}
+function durationText(from, to) {
+  const { y, m, d } = ymd(from, to);
+  const parts = [];
+  if (y) parts.push(plural(y, 'an'));
+  if (m) parts.push(`${m} mois`);
+  if (d || !parts.length) parts.push(plural(d, 'jour'));
+  return parts.length > 1 ? parts.slice(0, -1).join(', ') + ' et ' + parts.at(-1) : parts[0];
+}
+const inDays = (n) => (n === 0 ? 'Aujourd’hui' : n === 1 ? 'Demain' : `Dans ${nf(n)} jours`);
+
+// ---------- Jalons ----------
+const DAY_STEPS = [100, 200, 300, 365, 500, 700, 777, 1000, 1111, 1500, 2000, 2222, 2500, 3000, 3333, 3500, 4000, 4444, 4500, 5000, 5555, 6000, 6666, 7000, 7777, 8000, 8888, 9000, 9999, 10000];
+function nextYearly(month, day, from) {
+  let d = new Date(from.getFullYear(), month, day);
+  if (d < from) d = new Date(from.getFullYear() + 1, month, day);
+  return d;
+}
+export function milestones() {
+  const s = h.getState();
+  const t = today0();
+  const out = [];
+  const since = s.couple?.since ? parseDay(s.couple.since) : null;
+  if (since && since <= t) {
+    const days = daysBetween(since, t);
+    const steps = [...DAY_STEPS];
+    for (let n = 11000; n <= 40000; n += 1000) steps.push(n);
+    steps.filter((n) => n >= days).slice(0, 2).forEach((n) => {
+      const d = new Date(since); d.setDate(d.getDate() + n);
+      out.push({ date: d, label: `${nf(n)} jours ensemble`, kind: 'days' });
+    });
+    const anniv = nextYearly(since.getMonth(), since.getDate(), t);
+    const years = anniv.getFullYear() - since.getFullYear();
+    if (years > 0) out.push({ date: anniv, label: `${plural(years, 'an')} ensemble`, kind: 'anniv' });
+  }
+  out.push({ date: nextYearly(1, 14, t), label: 'Saint-Valentin', kind: 'fete' });
+  ['p1', 'p2'].forEach((p) => {
+    const b = s.profiles?.[p]?.birthday;
+    if (b) { const bd = parseDay(b); out.push({ date: nextYearly(bd.getMonth(), bd.getDate(), t), label: `Anniversaire de ${h.name(p)}`, kind: 'birthday' }); }
+  });
+  const next = s.couple?.next;
+  if (next?.date && parseDay(next.date) >= t) out.push({ date: parseDay(next.date), label: next.label, kind: 'next' });
+  return out.map((m) => ({ ...m, in: daysBetween(t, m.date) })).sort((a, b) => a.date - b.date);
+}
+
+// ---------- Humeurs ----------
+export const MOODS = [
+  { e: '🥰', l: 'Amour' }, { e: '😊', l: 'Joie' }, { e: '😌', l: 'Calme' },
+  { e: '😴', l: 'Fatigue' }, { e: '😤', l: 'Agacement' }, { e: '😢', l: 'Tristesse' },
+];
+
+// ---------- Onglet Aujourd'hui ----------
+export function todayView() {
+  const { esc, name, color, heart, me, other, getState, dayKey, formatDate, dailyText, isMyTurn, sessionTitle } = h;
+  const s = getState();
+  const k = dayKey();
+  const d = s.daily[k];
+  const q = dailyText(d, k);
+  const mine = d?.answers?.[me()];
+  const both = d?.answers?.p1 && d?.answers?.p2;
+  const o = other(me());
+  const letterState = both ? 'open' : mine ? 'sealed' : 'todo';
+  const letterNote = both ? 'Vos deux réponses sont ouvertes.' : mine ? `Ta réponse est scellée. On attend ${esc(name(o))}.` : 'Écris ta réponse, elle restera secrète.';
+  const hour = new Date().getHours();
+  const hello = hour < 5 || hour >= 18 ? 'Bonsoir' : 'Bonjour';
+
+  const since = s.couple?.since ? parseDay(s.couple.since) : null;
+  const days = since ? daysBetween(since, today0()) : null;
+  const ms = milestones();
+  const todayMs = ms.filter((m) => m.in === 0);
+  const nextMs = ms.find((m) => m.in > 0);
+
+  const moodToday = s.moods?.[k] || {};
+  const myMood = moodToday[me()];
+  const theirMood = moodToday[o];
+
+  const todo = s.sessions.filter((x) => isMyTurn(x) || (x.game === 'who' && h.isDone(x) && !x.seen?.[me()])).slice(-5).reverse();
+
+  h.shell(`
+    <section class="today-head">
+      <p class="date">${esc(formatDate(k))}</p>
+      <h1 class="title">${hello} ${esc(name(me()))}</h1>
+      <a href="#nous" class="days-chip">${heart()} ${days !== null && days >= 0 ? `${nf(days)} ${days > 1 ? 'jours' : 'jour'} ensemble` : 'Ajoutez votre date de début'}</a>
+    </section>
+
+    ${todayMs.map((m) => `<div class="celebrate">${heart()} <span>Aujourd’hui : <b>${esc(m.label)}</b></span></div>`).join('')}
+
+    <a href="#daily" class="letter ${letterState}">
+      <span class="seal">${heart()}</span>
+      <span class="l-kicker">La question du jour</span>
+      <span class="l-q">${esc(q)}</span>
+      <span class="l-note">${letterNote}</span>
+    </a>
+
+    <section>
+      <h2 class="sub">Ton humeur</h2>
+      <div class="moods" role="group" aria-label="Choisis ton humeur">
+        ${MOODS.map((m, i) => `<button class="mood ${myMood === i ? 'on' : ''}" aria-pressed="${myMood === i}" data-action="mood" data-i="${i}"><span class="m-e">${m.e}</span><span class="m-l">${m.l}</span></button>`).join('')}
+      </div>
+      <p class="hint mood-other">${theirMood !== undefined
+        ? `<span style="color:${color(o)}">${esc(name(o))}</span> ressent : ${MOODS[theirMood].e} ${MOODS[theirMood].l}`
+        : `${esc(name(o))} n’a pas encore partagé son humeur aujourd’hui.`}</p>
+    </section>
+
+    <section>
+      <h2 class="sub">À faire</h2>
+      ${todo.length
+        ? `<div class="sessions">${todo.map((x) => `<a class="sess turn" href="#${x.game}-${x.id}"><span><b>${esc(sessionTitle(x))}</b></span><span class="s-st">${isMyTurn(x) ? 'À toi de jouer' : 'Résultats à découvrir'}</span></a>`).join('')}</div>`
+        : '<p class="empty">Rien en attente. <a class="link" href="#jouer">Lancer un jeu</a></p>'}
+    </section>
+
+    ${nextMs ? `<a href="#nous" class="next-ms"><span class="n-in">${inDays(nextMs.in)}</span><span>${esc(nextMs.label)}</span></a>` : ''}
+    ${store().MODE === 'local' ? `<p class="holder">C’est ${esc(name(me()))} qui tient le téléphone. <button class="link" data-action="switch">Passer à ${esc(name(o))}</button></p>` : ''}
+  `, { back: false, cls: 'home' });
+  if (todayMs.length) setTimeout(() => h.burstOn('.celebrate', 24), 400);
+}
+const store = () => h.store;
+
+// ---------- Onglet Jouer ----------
+export function playView() {
+  const { esc, name, heart, getState, isMyTurn, computeScores } = h;
+  const s = getState();
+  const pending = (game) => s.sessions.filter((x) => x.game === game && isMyTurn(x)).length;
+  const sc = computeScores();
+  const game = (href, title, desc, turn) => `
+    <a href="${href}" class="game">
+      <span class="g-text"><span class="g-title">${title}</span><span class="g-desc">${desc}</span></span>
+      <span class="g-side">${turn ? '<span class="g-turn">À toi</span>' : ''}<span class="g-heart ${turn ? 'turn' : ''}">${heart()}</span></span>
+    </a>`;
+  h.shell(`
+    <h1 class="title">Ce soir, on joue à…</h1>
+    <nav class="menu">
+      ${game('#who', 'Qui de nous deux', 'Désignez-vous en secret, puis comparez', pending('who'))}
+      ${game('#wyr', 'Tu préfères', 'Huit dilemmes, un score de compatibilité', pending('wyr'))}
+      ${game('#know', 'Qui me connaît le mieux', 'L’un répond, l’autre devine', pending('know'))}
+      ${game('#daily', 'La question du jour', 'Une question par jour, rien que pour vous', false)}
+      ${game('#wheel', 'La roue du destin', 'Film, resto, corvées : elle décide', false)}
+      ${game('#scores', 'Le tableau des scores', `${esc(name('p1'))} ${sc.pts.p1}, ${esc(name('p2'))} ${sc.pts.p2}`, false)}
+    </nav>
+  `, { back: false });
+}
+
+// ---------- Onglet Nous ----------
+let counterMode = 0; // 0 jours, 1 durée, 2 secondes
+let nousEdit = null;
+export const PROFILE_FIELDS = [
+  ['nick', 'Surnom'],
+  ['birthday', 'Anniversaire', 'date'],
+  ['food', 'Plat préféré'],
+  ['color', 'Couleur préférée'],
+  ['sizes', 'Tailles (vêtements, chaussures, bague)'],
+  ['gifts', 'Idées cadeaux'],
+];
+
+export function liveCounterText() {
+  const since = h.getState().couple?.since;
+  if (!since) return '';
+  const start = parseDay(since);
+  if (counterMode === 2) return nf(Math.max(0, Math.floor((Date.now() - start) / 1000)));
+  return '';
+}
+
+export function nousView() {
+  const { esc, name, color, heart, avatar, getState, me, computeScores } = h;
+  const s = getState();
+  const c = s.couple || {};
+  const since = c.since ? parseDay(c.since) : null;
+  const t = today0();
+  const days = since ? daysBetween(since, t) : null;
+  const ms = milestones().slice(0, 4);
+  const sc = computeScores();
+  const canEdit = (p) => store().MODE === 'local' || p === me();
+  const todayKeyStr = h.dayKey();
+
+  let counter;
+  if (!since || nousEdit === 'since') {
+    counter = `
+      <form class="panel center-form" data-action="set-since">
+        <p class="kicker">Depuis quand êtes-vous ensemble ?</p>
+        <input type="date" name="since" required max="${todayKeyStr}" value="${esc(c.since || '')}" aria-label="Date de début">
+        <button class="btn primary" type="submit">Enregistrer</button>
+        ${since ? '<button type="button" class="link" data-action="nous-edit" data-e="">Annuler</button>' : ''}
+      </form>`;
+  } else {
+    const big = counterMode === 0 ? nf(days) : counterMode === 1 ? durationText(since, t) : liveCounterText();
+    const unit = counterMode === 0 ? (days > 1 ? 'jours ensemble' : 'jour ensemble') : counterMode === 1 ? 'ensemble' : 'secondes ensemble';
+    counter = `
+      <button class="counter mode-${counterMode}" data-action="counter-mode" aria-label="Changer l’affichage du compteur">
+        <span class="c-big" id="live">${big}</span>
+        <span class="c-unit">${unit}</span>
+        <span class="c-since">depuis le ${longDate(since)}</span>
+      </button>
+      <p class="hint center">Touche le compteur pour changer d’affichage. <button class="link" data-action="nous-edit" data-e="since">Modifier la date</button></p>`;
+  }
+
+  const next = c.next;
+  const nextBlock = nousEdit === 'next'
+    ? `<form class="panel" data-action="set-next">
+        <label>Quoi ?<input name="label" required maxlength="40" value="${esc(next?.label || '')}" placeholder="Week-end à Rome"></label>
+        <label>Quand ?<input type="date" name="date" required min="${todayKeyStr}" value="${esc(next?.date || '')}"></label>
+        <div class="row-btns"><button class="btn primary" type="submit">Enregistrer</button><button type="button" class="btn line" data-action="nous-edit" data-e="">Annuler</button></div>
+        ${next ? '<button type="button" class="link danger-link" data-action="clear-next">Retirer ce moment</button>' : ''}
+      </form>`
+    : next?.date && parseDay(next.date) >= t
+      ? `<button class="next-card" data-action="nous-edit" data-e="next"><span class="n-in">${inDays(daysBetween(t, parseDay(next.date)))}</span><span class="n-label">${esc(next.label)}</span><span class="hint">${longDate(parseDay(next.date))}</span></button>`
+      : `<button class="btn line" data-action="nous-edit" data-e="next">Ajouter notre prochain moment à deux</button>`;
+
+  const dates = (c.dates || []).slice().sort((a, b) => a.date.localeCompare(b.date));
+  const timeline = [
+    ...(since ? [{ id: '_since', label: 'Le début de notre histoire', date: c.since, fixed: true }] : []),
+    ...dates,
+  ].sort((a, b) => a.date.localeCompare(b.date));
+
+  const profile = (p) => {
+    const pr = s.profiles?.[p] || {};
+    if (nousEdit === `profile-${p}`) {
+      return `<form class="panel" data-action="set-profile" data-p="${p}">
+        <p class="kicker" style="color:${color(p)}">${esc(name(p))}</p>
+        ${PROFILE_FIELDS.map(([k, l, type]) => `<label>${l}<input name="${k}" ${type ? `type="${type}"` : 'maxlength="80"'} value="${esc(pr[k] || '')}"></label>`).join('')}
+        <div class="row-btns"><button class="btn primary" type="submit">Enregistrer</button><button type="button" class="btn line" data-action="nous-edit" data-e="">Annuler</button></div>
+      </form>`;
+    }
+    const filled = PROFILE_FIELDS.filter(([k]) => pr[k]);
+    return `<div class="pcard" style="--c:${color(p)}">
+      <div class="p-head">${avatar(p, 'lg')}<div><b>${esc(name(p))}</b>${pr.nick ? `<span class="hint">« ${esc(pr.nick)} »</span>` : ''}</div></div>
+      ${filled.filter(([k]) => k !== 'nick').map(([k, l, type]) => `<p class="p-line"><span>${l}</span>${esc(type === 'date' ? shortDate(parseDay(pr[k])) : pr[k])}</p>`).join('') || '<p class="hint">Rien pour l’instant.</p>'}
+      ${canEdit(p) ? `<button class="link" data-action="nous-edit" data-e="profile-${p}">${filled.length ? 'Modifier' : 'Remplir'} ${p === me() ? 'mon profil' : 'son profil'}</button>` : ''}
+    </div>`;
+  };
+
+  h.shell(`
+    <section class="names">
+      <h1><span style="color:${color('p1')}">${esc(name('p1'))}</span><span class="amp">&amp;</span><span style="color:${color('p2')}">${esc(name('p2'))}</span></h1>
+    </section>
+
+    ${counter}
+
+    <section>
+      <h2 class="sub">Notre prochain moment</h2>
+      ${nextBlock}
+    </section>
+
+    ${ms.length ? `<section>
+      <h2 class="sub">Les prochaines dates</h2>
+      <ul class="facts ms-list">${ms.map((m) => `<li class="${m.in === 0 ? 'today' : ''}"><span class="f-n">${m.in === 0 ? heart() : nf(m.in)}</span><span><b>${esc(m.label)}</b><br>${m.in === 0 ? 'C’est aujourd’hui !' : `${m.in === 1 ? 'demain' : `dans ${m.in} jours`}, le ${shortDate(m.date)}`}</span></li>`).join('')}</ul>
+    </section>` : ''}
+
+    <section>
+      <h2 class="sub">Notre histoire</h2>
+      ${timeline.length ? `<ol class="timeline">${timeline.map((e) => `
+        <li><span class="t-dot">${heart()}</span><div><span class="t-date">${longDate(parseDay(e.date))}</span><span class="t-label">${esc(e.label)}</span></div>
+        ${e.fixed ? '' : `<button class="x" data-action="del-date" data-id="${e.id}" aria-label="Supprimer ${esc(e.label)}">×</button>`}</li>`).join('')}</ol>` : '<p class="empty">Ajoutez les grandes dates de votre histoire.</p>'}
+      ${nousEdit === 'date'
+        ? `<form class="panel" data-action="add-date">
+            <label>Le moment<input name="label" required maxlength="50" placeholder="Premier voyage ensemble"></label>
+            <label>La date<input type="date" name="date" required max="${todayKeyStr}"></label>
+            <div class="row-btns"><button class="btn primary" type="submit">Ajouter</button><button type="button" class="btn line" data-action="nous-edit" data-e="">Annuler</button></div>
+            <div class="chips suggest">${['Premier rendez-vous', 'Premier bisou', 'Premier « je t’aime »', 'Premier voyage', 'On emménage ensemble', 'Fiançailles'].map((x) => `<button type="button" class="chip" data-action="suggest-date" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+          </form>`
+        : '<button class="btn line" data-action="nous-edit" data-e="date">Ajouter une date</button>'}
+    </section>
+
+    <section>
+      <h2 class="sub">Nos chiffres</h2>
+      <ul class="facts">
+        <li><span class="f-n">${sc.streak}</span><span>${sc.streak > 1 ? 'jours' : 'jour'} d’affilée à répondre tous les deux à la question du jour</span></li>
+        <li><span class="f-n">${sc.days}</span><span>${sc.days > 1 ? 'questions du jour ouvertes' : 'question du jour ouverte'} ensemble</span></li>
+        <li><span class="f-n">${sc.agree === null ? '?' : sc.agree + ' %'}</span><span>d’accord en moyenne à Qui de nous deux</span></li>
+        <li><span class="f-n">${sc.compat === null ? '?' : sc.compat + ' %'}</span><span>de compatibilité à Tu préfères</span></li>
+        <li><span class="f-n">${(s.memories || []).length}</span><span>souvenirs dans le bocal</span></li>
+      </ul>
+    </section>
+
+    <section>
+      <h2 class="sub">Nos petits profils</h2>
+      <div class="profiles">${profile('p1')}${profile('p2')}</div>
+    </section>
+  `, { back: false, cls: 'nous' });
+}
+
+export const nousActions = {
+  'counter-mode'() { counterMode = (counterMode + 1) % 3; h.render(); },
+  'nous-edit'(el) { nousEdit = el.dataset.e || null; h.render(); },
+  'set-since'(form) {
+    const v = new FormData(form).get('since');
+    if (!v) return;
+    nousEdit = null;
+    h.update((s) => { s.couple ||= {}; s.couple.since = v; });
+    h.burst(window.innerWidth / 2, 220, 30);
+  },
+  'set-next'(form) {
+    const f = new FormData(form);
+    nousEdit = null;
+    h.update((s) => { s.couple ||= {}; s.couple.next = { label: f.get('label').trim(), date: f.get('date') }; });
+  },
+  'clear-next'() { nousEdit = null; h.update((s) => { if (s.couple) delete s.couple.next; }); },
+  'add-date'(form) {
+    const f = new FormData(form);
+    nousEdit = null;
+    h.update((s) => { s.couple ||= {}; (s.couple.dates ||= []).push({ id: h.uid(), label: f.get('label').trim(), date: f.get('date') }); });
+    h.toast('Date ajoutée');
+  },
+  'suggest-date'(el) { const i = el.closest('form').querySelector('[name=label]'); i.value = el.dataset.v; i.focus(); },
+  'del-date'(el) { h.update((s) => { s.couple.dates = (s.couple.dates || []).filter((x) => x.id !== el.dataset.id); }); },
+  'set-profile'(form) {
+    const p = form.dataset.p;
+    const f = new FormData(form);
+    nousEdit = null;
+    h.update((s) => {
+      s.profiles ||= {};
+      const pr = (s.profiles[p] ||= {});
+      PROFILE_FIELDS.forEach(([k]) => { const v = (f.get(k) || '').trim(); if (v) pr[k] = v; else delete pr[k]; });
+    });
+    h.toast('Profil enregistré');
+  },
+  mood(el) {
+    const i = Number(el.dataset.i);
+    const k = h.dayKey();
+    h.burst(h.tap.x, h.tap.y, 8);
+    h.update((s) => { s.moods ||= {}; (s.moods[k] ||= {})[s.me] = i; });
+  },
+};
+
+// Le compteur en secondes avance tout seul
+setInterval(() => {
+  if (counterMode !== 2) return;
+  const el = document.getElementById('live');
+  if (el) el.textContent = liveCounterText();
+}, 1000);
+
+// ---------- Onglet Souvenirs ----------
+let drawn = null;
+let addingMemory = false;
+export function souvenirsView() {
+  const { esc, name, color, heart, getState, me } = h;
+  const list = (getState().memories || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.createdAt - a.createdAt);
+  const pick = drawn && list.find((m) => m.id === drawn);
+  h.shell(`
+    <h1 class="title">Le bocal à souvenirs</h1>
+    <p class="lead">Glissez-y les petits moments à ne pas oublier. Un soir de pluie, piochez-en un au hasard.</p>
+
+    <div class="jar-zone">
+      <button class="jar" data-action="draw-memory" ${list.length ? '' : 'disabled'} aria-label="Piocher un souvenir">
+        <svg viewBox="0 0 120 140" aria-hidden="true"><path class="jar-lid" d="M34 10h52v14H34z"/><path class="jar-body" d="M38 24h44v10c14 6 20 18 20 32v48c0 12-8 20-20 20H38c-12 0-20-8-20-20V66c0-14 6-26 20-32z"/>
+        ${list.slice(0, 14).map((_, i) => `<path class="jar-h" transform="translate(${28 + (i * 23) % 60} ${118 - Math.floor(i / 3) * 14}) scale(.55)" d="M12 21s-6.7-4.3-9.3-8.1C.9 10.3 1.6 6.4 4.9 5.2c2.3-.8 4.6.2 5.9 2.1l1.2 1.6 1.2-1.6c1.3-1.9 3.6-2.9 5.9-2.1 3.3 1.2 4 5.1 2.2 7.7C18.7 16.7 12 21 12 21z" style="fill:${i % 2 ? 'var(--gold)' : 'var(--rose)'}"/>`).join('')}</svg>
+        <span>${list.length ? 'Piocher un souvenir' : 'Le bocal est vide'}</span>
+      </button>
+      ${pick ? `<article class="answer drawn" style="--c:${color(pick.by)}"><p>${esc(pick.text)}</p><span class="sign">${pick.date ? longDate(parseDay(pick.date)) + ', ' : ''}glissé par ${esc(name(pick.by))}</span></article>` : ''}
+    </div>
+
+    ${addingMemory
+      ? `<form class="write" data-action="add-memory">
+          <textarea name="text" rows="4" required maxlength="500" placeholder="Le jour où on a raté le train et fini à la plage…"></textarea>
+          <label>Quand ? (facultatif)<input type="date" name="date" max="${h.dayKey()}"></label>
+          <div class="row-btns"><button class="btn primary" type="submit">Glisser dans le bocal</button><button type="button" class="btn line" data-action="memory-form" data-v="0">Annuler</button></div>
+        </form>`
+      : '<button class="btn primary" data-action="memory-form" data-v="1">Ajouter un souvenir</button>'}
+
+    ${list.length ? `<h2 class="sub">Tous vos souvenirs</h2><ul class="recap mem-list">${list.map((m) => `
+      <li><span class="r-q">${m.date ? longDate(parseDay(m.date)) : 'Sans date'}, par ${esc(name(m.by))}</span>
+      <span class="r-a">${esc(m.text)}</span>
+      ${m.by === me() || store().MODE === 'local' ? `<button class="link danger-link" data-action="del-memory" data-id="${m.id}">Retirer</button>` : ''}</li>`).join('')}</ul>` : ''}
+  `, { back: false });
+}
+
+export const souvenirsActions = {
+  'memory-form'(el) { addingMemory = el.dataset.v === '1'; h.render(); },
+  'add-memory'(form) {
+    const f = new FormData(form);
+    const text = f.get('text').trim();
+    if (!text) return;
+    const m = { id: h.uid(), text, date: f.get('date') || '', by: h.me(), createdAt: Date.now() };
+    addingMemory = false;
+    drawn = m.id;
+    h.update((s) => { (s.memories ||= []).push(m); });
+    h.burst(window.innerWidth / 2, 260, 22);
+  },
+  'draw-memory'() {
+    const list = h.getState().memories || [];
+    if (!list.length) return;
+    let m;
+    do { m = list[Math.floor(Math.random() * list.length)]; } while (list.length > 1 && m.id === drawn);
+    drawn = m.id;
+    h.render();
+    h.burstOn('.jar', 14);
+  },
+  'del-memory'(el) {
+    if (drawn === el.dataset.id) drawn = null;
+    h.update((s) => { s.memories = (s.memories || []).filter((x) => x.id !== el.dataset.id); });
+  },
+};
+
+// ---------- Confidentialité ----------
+export function privacyView() {
+  h.shell(`
+    <h1 class="title">Confidentialité</h1>
+    <div class="legal">
+      <p class="hint">Dernière mise à jour : novembre 2026</p>
+      <h2 class="sub">Ce que l’app enregistre</h2>
+      <p>Ton prénom, ton adresse e-mail (pour te connecter), et ce que vous créez à deux : réponses aux questions, parties, humeurs, dates, profils et souvenirs.</p>
+      <h2 class="sub">Qui peut le voir</h2>
+      <p>Uniquement vous deux. Les données sont stockées chez Google Firebase (serveurs en Europe) et protégées par des règles qui limitent l’accès aux deux membres du couple. Elles ne sont ni vendues ni partagées.</p>
+      <h2 class="sub">Publicité et suivi</h2>
+      <p>L’app ne contient aucune publicité et ne suit pas ton activité dans d’autres apps ou sites.</p>
+      <h2 class="sub">Tes droits</h2>
+      <p>Tu peux modifier tes informations à tout moment, et supprimer ton compte depuis les Réglages : ton compte et ta place dans le couple sont alors effacés. Si vous partez tous les deux, toutes vos données sont supprimées.</p>
+    </div>`);
+}

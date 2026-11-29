@@ -1,0 +1,965 @@
+import * as store from './store.js';
+import { DAILY, WYR, KNOW, WHO, WHEEL_PRESETS } from './data.js';
+import { startSky } from './sky.js';
+import { initCoupleViews, todayView, playView, nousView, souvenirsView, privacyView, nousActions, souvenirsActions } from './views-couple.js';
+
+const { getState, update, subscribe, auth } = store;
+const app = document.getElementById('app');
+const WYR_LEN = 8;
+const WHO_LEN = 10;
+const KNOW_LEN = 6;
+const PLAYER_COLORS = { p1: '#E8C88E', p2: '#FF8FA8' };
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---------- Petits outils ----------
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const other = (p) => (p === 'p1' ? 'p2' : 'p1');
+const me = () => getState().me;
+const name = (p) => getState().players?.[p]?.name || (p === 'p1' ? 'Toi' : 'Ta moitié');
+const color = (p) => PLAYER_COLORS[p];
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+const HEART_PATH = 'M12 21s-6.7-4.3-9.3-8.1C.9 10.3 1.6 6.4 4.9 5.2c2.3-.8 4.6.2 5.9 2.1l1.2 1.6 1.2-1.6c1.3-1.9 3.6-2.9 5.9-2.1 3.3 1.2 4 5.1 2.2 7.7C18.7 16.7 12 21 12 21z';
+const heart = (cls = '') => `<svg class="hrt ${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${HEART_PATH}"/></svg>`;
+
+function dayKey(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function dayIndex(key) {
+  const [y, m, d] = key.split('-').map(Number);
+  return Math.floor(Date.UTC(y, m - 1, d) / 86400000);
+}
+function formatDate(key, opts = { weekday: 'long', day: 'numeric', month: 'long' }) {
+  const [y, m, d] = key.split('-').map(Number);
+  const s = new Date(y, m - 1, d).toLocaleDateString('fr-FR', opts);
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+function shuffle(arr, rand = Math.random) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+// Tire n questions en privilégiant celles qu'on n'a jamais (ou le moins) vues
+function pickFresh(game, len, n) {
+  const used = new Array(len).fill(0);
+  getState().sessions.filter((s) => s.game === game).forEach((s) => s.items.forEach((i) => { if (i < len) used[i]++; }));
+  return shuffle([...Array(len).keys()]).sort((a, b) => used[a] - used[b]).slice(0, n);
+}
+// Ordre des questions du jour : mélangé une fois pour toutes (toujours le même ordre sur les deux téléphones)
+let dailyOrder = null;
+function dailyQuestion(key) {
+  if (!dailyOrder) {
+    let seed = 1312;
+    const rand = () => { // mulberry32
+      seed = (seed + 0x6D2B79F5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    dailyOrder = shuffle([...Array(DAILY.length).keys()], rand);
+  }
+  return DAILY[dailyOrder[dayIndex(key) % DAILY.length]];
+}
+const dailyText = (rec, key) => rec?.text ?? (typeof rec?.q === 'number' ? DAILY[rec.q] : dailyQuestion(key));
+function toast(msg) {
+  document.querySelector('.toast')?.remove();
+  const t = document.createElement('div');
+  t.className = 'toast';
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.classList.add('out'), 2000);
+  setTimeout(() => t.remove(), 2400);
+}
+const initial = (p) => esc(name(p).charAt(0).toUpperCase());
+const avatar = (p, size = '') => `<span class="av ${size}" style="--c:${color(p)}">${initial(p)}</span>`;
+
+// Explosion de petits cœurs à l'endroit du doigt
+let tap = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+function burst(x = tap.x, y = tap.y, n = 16) {
+  if (reduceMotion) return;
+  for (let i = 0; i < n; i++) {
+    const el = document.createElement('span');
+    el.className = 'burst';
+    el.innerHTML = heart();
+    const size = 8 + Math.random() * 14;
+    el.style.cssText = `left:${x}px;top:${y}px;width:${size}px;height:${size}px;color:${Math.random() < .65 ? 'var(--rose)' : 'var(--gold)'}`;
+    document.body.appendChild(el);
+    const a = Math.random() * Math.PI * 2;
+    const d = 40 + Math.random() * 110;
+    el.animate([
+      { transform: 'translate(-50%,-50%) scale(.2)', opacity: 1 },
+      { transform: `translate(calc(-50% + ${Math.cos(a) * d}px), calc(-50% + ${Math.sin(a) * d - 40}px)) scale(1) rotate(${(Math.random() - .5) * 70}deg)`, opacity: 0 },
+    ], { duration: 900 + Math.random() * 600, easing: 'cubic-bezier(.2,.7,.3,1)' }).onfinish = () => el.remove();
+  }
+}
+function burstOn(selector, n) {
+  const el = document.querySelector(selector);
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  burst(r.left + r.width / 2, r.top + r.height / 2, n);
+}
+
+// ---------- Logique des parties ----------
+function sessionTurn(s) {
+  const n = s.items.length;
+  if (s.game === 'wyr' || s.game === 'who') {
+    const missing = ['p1', 'p2'].filter((p) => (s.answers[p] || []).length < n);
+    return missing.length ? missing : null;
+  }
+  if ((s.answers.subject || []).length < n) return [s.subject];
+  if ((s.answers.guess || []).length < n) return [other(s.subject)];
+  return null;
+}
+const isDone = (s) => sessionTurn(s) === null;
+const isMyTurn = (s) => (sessionTurn(s) || []).includes(me());
+
+function wyrScore(s) {
+  const a = s.answers.p1, b = s.answers.p2;
+  return Math.round((a.filter((v, i) => v === b[i]).length / s.items.length) * 100);
+}
+const knowScore = (s) => s.answers.guess.filter((v, i) => v === s.answers.subject[i]).length;
+
+function whoAgree(s) {
+  return s.answers.p1.filter((v, i) => v === s.answers.p2[i]).length;
+}
+
+function dailyDoneKeys() {
+  const d = getState().daily;
+  return Object.keys(d).filter((k) => d[k].answers?.p1 && d[k].answers?.p2).sort().reverse();
+}
+function dailyStreak() {
+  const done = new Set(dailyDoneKeys());
+  const cur = new Date();
+  if (!done.has(dayKey(cur))) cur.setDate(cur.getDate() - 1);
+  let streak = 0;
+  while (done.has(dayKey(cur))) { streak++; cur.setDate(cur.getDate() - 1); }
+  return streak;
+}
+function computeScores() {
+  const pts = { p1: 0, p2: 0 };
+  const done = getState().sessions.filter(isDone);
+  done.filter((s) => s.game === 'know').forEach((s) => { pts[other(s.subject)] += knowScore(s); });
+  const wyr = done.filter((s) => s.game === 'wyr');
+  const compat = wyr.length ? Math.round(wyr.reduce((t, s) => t + wyrScore(s), 0) / wyr.length) : null;
+  const who = done.filter((s) => s.game === 'who');
+  const agree = who.length ? Math.round(who.reduce((t, s) => t + whoAgree(s) / s.items.length, 0) / who.length * 100) : null;
+  return { pts, compat, agree, whoCount: who.length, wyrCount: wyr.length, knowCount: done.filter((s) => s.game === 'know').length, days: dailyDoneKeys().length, streak: dailyStreak() };
+}
+
+// ---------- Mise en page ----------
+const TAB_ICONS = {
+  today: '<path d="M20.5 13.2A8.5 8.5 0 1 1 10.8 3.5a6.6 6.6 0 0 0 9.7 9.7z"/>',
+  play: '<rect x="3.5" y="3.5" width="17" height="17" rx="4"/><circle cx="8.5" cy="8.5" r="1.3"/><circle cx="15.5" cy="15.5" r="1.3"/><circle cx="12" cy="12" r="1.3"/>',
+  nous: `<path d="${HEART_PATH}"/>`,
+  souvenirs: '<path d="M8 3h8M9 3v3.2C6.8 7.3 6 9.2 6 11v7a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-7c0-1.8-.8-3.7-3-4.8V3"/><path d="M9.5 14.5h5"/>',
+};
+const TABS = [['today', '', 'Aujourd’hui'], ['play', 'jouer', 'Jouer'], ['nous', 'nous', 'Nous'], ['souvenirs', 'souvenirs', 'Souvenirs']];
+const GAME_ROUTES = ['wyr', 'know', 'who', 'wheel', 'scores'];
+function routeParts() {
+  const hash = location.hash.replace(/^#/, '');
+  return { route: hash.split('-')[0], id: hash.split('-').slice(1).join('-') };
+}
+function activeTab(route) {
+  if (route === '' || route === 'daily') return 'today';
+  if (route === 'jouer' || GAME_ROUTES.includes(route)) return 'play';
+  if (route === 'nous') return 'nous';
+  if (route === 'souvenirs') return 'souvenirs';
+  return null;
+}
+function parentHref(route, id) {
+  if (id) return `#${route}`;
+  if (GAME_ROUTES.includes(route)) return '#jouer';
+  if (route === 'confidentialite') return '#reglages';
+  return '#';
+}
+let currentRoute = null;
+function shell(body, { back = true, cls = '' } = {}) {
+  const route = location.hash || '#';
+  const changed = route !== currentRoute;
+  currentRoute = route;
+  const { route: r, id } = routeParts();
+  const tab = activeTab(r);
+  const showTabs = !cls.includes('play');
+  app.classList.toggle('with-tabs', showTabs);
+  app.innerHTML = `
+    <header class="bar">
+      ${back ? `<a href="${parentHref(r, id)}" class="back" aria-label="Retour">‹ <span>Retour</span></a>` : `<span class="mark">${heart()}</span>`}
+      <span class="bar-right">
+        ${r !== 'reglages' ? `<a href="#reglages" class="gear" aria-label="Réglages"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></a>` : ''}
+        ${store.MODE === 'local'
+          ? `<button class="who" data-action="switch" aria-label="Changer de joueur, c’est ${esc(name(me()))}">${avatar(me())}</button>`
+          : `<span class="who">${avatar(me())}</span>`}
+      </span>
+    </header>
+    ${!navigator.onLine && store.MODE !== 'local' ? '<p class="offline">Pas de connexion internet. Tes réponses partiront au retour du réseau.</p>' : ''}
+    <main class="view ${cls} ${changed ? 'enter' : ''}">${body}</main>
+    ${showTabs ? `<nav class="tabs-bar" aria-label="Navigation">${TABS.map(([k, href, label]) => `
+      <a href="#${href}" class="tab-i ${tab === k ? 'on' : ''}" ${tab === k ? 'aria-current="page"' : ''}>
+        <svg viewBox="0 0 24 24" aria-hidden="true">${TAB_ICONS[k]}</svg><span>${label}</span>
+      </a>`).join('')}</nav>` : ''}
+    ${auth.error ? `<p class="err-banner">${esc(auth.error)}</p>` : ''}`;
+  if (changed) window.scrollTo(0, 0);
+}
+
+function passPhone(p) {
+  if (store.MODE !== 'local') return '';
+  return `<button class="btn line" data-action="switch-to" data-p="${p}">Passer le téléphone à ${esc(name(p))}</button>`;
+}
+
+function waitBlock(p, text) {
+  return `
+    <div class="waiting">
+      <div class="seal-big">${heart()}</div>
+      <p>${text}</p>
+      ${passPhone(p)}
+    </div>`;
+}
+
+// ---------- Connexion ----------
+let authMode = 'in'; // in | up | reset
+let authMsg = '';
+function loginView() {
+  const titles = { in: 'Se connecter', up: 'Créer mon compte', reset: 'Mot de passe oublié' };
+  app.innerHTML = `
+    <main class="view login enter">
+      <div class="login-hero">
+        <div class="beat">${heart()}</div>
+        <h1>Nous<br><em>deux</em></h1>
+        <p>Des petits jeux, rien que pour vous.</p>
+      </div>
+      <form class="auth" data-action="auth">
+        <h2>${titles[authMode]}</h2>
+        ${authMode === 'up' ? '<label>Ton prénom<input name="name" required maxlength="20" autocomplete="given-name"></label>' : ''}
+        <label>E-mail<input name="email" type="email" required autocomplete="email"></label>
+        ${authMode !== 'reset' ? `<label>Mot de passe<input name="password" type="password" required minlength="6" autocomplete="${authMode === 'up' ? 'new-password' : 'current-password'}"></label>` : ''}
+        ${authMsg ? `<p class="auth-msg">${esc(authMsg)}</p>` : ''}
+        ${auth.error ? `<p class="auth-msg err">${esc(auth.error)}</p>` : ''}
+        <button class="btn primary" type="submit">${authMode === 'in' ? 'Me connecter' : authMode === 'up' ? 'Créer mon compte' : 'Recevoir le lien'}</button>
+        <div class="auth-links">
+          ${authMode === 'in' ? '<button type="button" class="link" data-action="auth-mode" data-m="up">Première fois ? Créer mon compte</button><button type="button" class="link" data-action="auth-mode" data-m="reset">Mot de passe oublié</button>' : '<button type="button" class="link" data-action="auth-mode" data-m="in">J’ai déjà un compte</button>'}
+        </div>
+      </form>
+    </main>`;
+}
+
+function blockedView() {
+  app.innerHTML = `
+    <main class="view login enter">
+      <div class="login-hero"><div class="beat">${heart()}</div><h1>Oups</h1></div>
+      <p class="lead">${esc(auth.error || 'Ce compte ne fait pas partie de ce couple.')}</p>
+      <button class="btn line" data-action="logout">Me déconnecter</button>
+    </main>`;
+}
+
+function splashView() {
+  app.innerHTML = `<main class="splash"><div class="beat">${heart()}</div></main>`;
+}
+
+function setupView() {
+  app.innerHTML = `
+    <main class="view login enter">
+      <div class="login-hero">
+        <div class="beat">${heart()}</div>
+        <h1>Nous<br><em>deux</em></h1>
+        <p>Des petits jeux, rien que pour vous.</p>
+      </div>
+      <form class="auth" data-action="setup">
+        <label>Ton prénom<input name="p1" required maxlength="20" autocomplete="off"></label>
+        <label>Son prénom<input name="p2" required maxlength="20" autocomplete="off"></label>
+        <button class="btn primary" type="submit">Commencer</button>
+      </form>
+    </main>`;
+}
+
+function sessionTitle(x) {
+  if (x.game === 'who') return 'Qui de nous deux';
+  if (x.game === 'wyr') return 'Tu préfères';
+  return `Qui me connaît le mieux, sur ${name(x.subject)}`;
+}
+
+// ---------- Question du jour ----------
+const celebrated = new Set();
+function dailyView() {
+  const s = getState();
+  const k = dayKey();
+  const d = s.daily[k] || { answers: {} };
+  const q = dailyText(s.daily[k], k);
+  const mine = d.answers[me()];
+  const theirs = d.answers[other(me())];
+  let body;
+  let celebrate = false;
+
+  if (!mine) {
+    body = `
+      <form class="write" data-action="daily-answer">
+        <textarea name="answer" rows="6" required maxlength="1000" placeholder="Écris ta réponse…"></textarea>
+        <p class="hint">${esc(name(other(me())))} ne la lira qu’après avoir répondu à son tour.</p>
+        <button class="btn primary" type="submit">Sceller ma réponse</button>
+      </form>`;
+  } else if (!theirs) {
+    body = waitBlock(other(me()), `Ta réponse est scellée.<br>Elle s’ouvrira quand ${esc(name(other(me())))} aura répondu.`);
+  } else {
+    celebrate = !celebrated.has(k);
+    celebrated.add(k);
+    body = `<div class="answers ${celebrate ? 'reveal' : ''}">${['p1', 'p2'].map((p) => `
+      <article class="answer" style="--c:${color(p)}">
+        <p>${esc(d.answers[p])}</p>
+        <span class="sign">${esc(name(p))}</span>
+      </article>`).join('')}
+    </div>
+    <p class="hint center">Une nouvelle question vous attend demain.</p>`;
+  }
+
+  const history = dailyDoneKeys().filter((x) => x !== k).slice(0, 30);
+  const histHtml = history.length ? `
+    <h2 class="sub">Les jours d’avant</h2>
+    <div class="history">
+    ${history.map((hk) => {
+      const h = s.daily[hk];
+      return `<details><summary><span class="h-date">${esc(formatDate(hk, { day: 'numeric', month: 'long' }))}</span><span class="h-q">${esc(dailyText(h, hk))}</span></summary>
+        ${['p1', 'p2'].map((p) => `<p><span style="color:${color(p)}">${esc(name(p))}</span> ${esc(h.answers[p])}</p>`).join('')}
+      </details>`;
+    }).join('')}</div>` : '';
+
+  shell(`
+    <p class="kicker">${esc(formatDate(k))}</p>
+    <h1 class="question">${esc(q)}</h1>
+    ${body}
+    ${histHtml}`);
+  if (celebrate) setTimeout(() => burstOn('.answers', 28), 350);
+}
+
+// ---------- Tu préfères ----------
+function wyrList() {
+  const list = getState().sessions.filter((s) => s.game === 'wyr').slice().reverse();
+  shell(`
+    <h1 class="title">Tu préfères</h1>
+    <p class="lead">Huit dilemmes chacun de votre côté. À la fin, on mesure votre compatibilité.</p>
+    <button class="btn primary" data-action="wyr-new">Nouvelle partie</button>
+    ${sessionList(list)}`);
+}
+
+function wyrPlay(s) {
+  if (isDone(s)) return wyrResult(s);
+  const mine = s.answers[me()] || [];
+  if (mine.length >= s.items.length) {
+    return shell(`<h1 class="title">Tu préfères</h1>${waitBlock(other(me()), `C’est fait pour toi.<br>On attend ${esc(name(other(me())))} pour voir le résultat.`)}`);
+  }
+  const i = mine.length;
+  const [a, b] = WYR[s.items[i]];
+  shell(`
+    <div class="steps" aria-label="Question ${i + 1} sur ${s.items.length}">${s.items.map((_, j) => `<span class="${j < i ? 'done' : j === i ? 'now' : ''}">${heart()}</span>`).join('')}</div>
+    <div class="duel" data-key="${s.id}-${i}">
+      <button class="pick gold" data-action="wyr-pick" data-id="${s.id}" data-c="0">${esc(a)}</button>
+      <span class="ou">ou</span>
+      <button class="pick rose" data-action="wyr-pick" data-id="${s.id}" data-c="1">${esc(b)}</button>
+    </div>`, { cls: 'play' });
+}
+
+function heartMeter(pct) {
+  const y = 21 - 16 * pct / 100;
+  return `
+    <svg class="meter" viewBox="0 0 24 24" role="img" aria-label="${pct} % de compatibilité">
+      <defs>
+        <clipPath id="hclip"><path d="${HEART_PATH}"/></clipPath>
+        <linearGradient id="hgrad" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#9B2348"/><stop offset="1" stop-color="#FF8FA8"/></linearGradient>
+      </defs>
+      <path d="${HEART_PATH}" class="meter-bg"/>
+      <g clip-path="url(#hclip)"><rect class="meter-fill" x="0" y="0" width="24" height="26" fill="url(#hgrad)" style="--y:${y}px"/></g>
+      <path d="${HEART_PATH}" class="meter-line"/>
+    </svg>`;
+}
+
+const wyrShown = new Set();
+function wyrResult(s) {
+  const pct = wyrScore(s);
+  const msg = pct >= 80 ? 'Faits l’un pour l’autre.' : pct >= 60 ? 'Très bien assortis.' : pct >= 40 ? 'Les contraires s’attirent.' : 'Pas d’accord sur grand-chose, et c’est très bien comme ça.';
+  const first = !wyrShown.has(s.id);
+  wyrShown.add(s.id);
+  shell(`
+    <div class="result">
+      ${heartMeter(pct)}
+      <p class="pct">${pct}<small> %</small></p>
+      <p class="verdict">${msg}</p>
+    </div>
+    <ul class="recap">
+    ${s.items.map((it, i) => {
+      const pair = WYR[it];
+      const a = s.answers.p1[i], b = s.answers.p2[i];
+      return a === b
+        ? `<li class="same"><span class="r-q">${esc(pair[0])} ou ${esc(pair[1])}</span><span class="r-a">${heart('mini')} Tous les deux : ${esc(pair[a])}</span></li>`
+        : `<li><span class="r-q">${esc(pair[0])} ou ${esc(pair[1])}</span><span class="r-a"><b style="color:${color('p1')}">${esc(name('p1'))}</b> ${esc(pair[a])}<br><b style="color:${color('p2')}">${esc(name('p2'))}</b> ${esc(pair[b])}</span></li>`;
+    }).join('')}
+    </ul>
+    <button class="btn primary" data-action="wyr-new">Rejouer</button>`, { cls: first ? 'first' : '' });
+  if (first && pct >= 50) setTimeout(() => burstOn('.meter', 24), 1500);
+}
+
+// ---------- Qui de nous deux ----------
+const reveals = {}; // avancement de la révélation, par partie
+const revealOf = (id) => (reveals[id] ||= { i: 0, shown: false });
+
+function whoList() {
+  const list = getState().sessions.filter((s) => s.game === 'who').slice().reverse();
+  shell(`
+    <h1 class="title">Qui de nous deux</h1>
+    <p class="lead">Dix questions. Chacun désigne en secret l’un de vous deux, puis vous découvrez vos réponses une par une.</p>
+    <button class="btn primary" data-action="who-new">Nouvelle partie</button>
+    ${sessionList(list)}`);
+}
+
+function whoPlay(s) {
+  if (isDone(s)) return whoResult(s);
+  const mine = s.answers[me()] || [];
+  if (mine.length >= s.items.length) {
+    return shell(`<h1 class="title">Qui de nous deux</h1>${waitBlock(other(me()), `C’est fait pour toi.<br>Dès que ${esc(name(other(me())))} a répondu, vous découvrez vos réponses.`)}`);
+  }
+  const i = mine.length;
+  shell(`
+    <div class="steps" aria-label="Question ${i + 1} sur ${s.items.length}">${s.items.map((_, j) => `<span class="${j < i ? 'done' : j === i ? 'now' : ''}">${heart()}</span>`).join('')}</div>
+    <p class="kicker">Qui de nous deux…</p>
+    <h1 class="question">${esc(WHO[s.items[i]])}</h1>
+    <div class="faces" data-key="${s.id}-${i}">
+      ${['p1', 'p2'].map((p) => `
+        <button class="face" style="--c:${color(p)}" data-action="who-pick" data-id="${s.id}" data-p="${p}">
+          ${avatar(p, 'xl')}<span class="nm">${esc(name(p))}</span>
+        </button>`).join('')}
+    </div>`, { cls: 'play' });
+}
+
+function whoResult(s) {
+  const n = s.items.length;
+  const r = reveals[s.id];
+  if (!s.seen?.[me()] || r) {
+    const st = revealOf(s.id);
+    const i = st.i;
+    const a = s.answers.p1[i], b = s.answers.p2[i];
+    const same = a === b;
+    const card = (p, pick) => `
+      <div class="rcard ${st.shown ? 'flip' : ''}" style="--c:${color(pick)}">
+        <span class="r-who">${esc(name(p))} a choisi</span>
+        ${st.shown ? `${avatar(pick, 'lg')}<span class="nm" style="color:${color(pick)}">${esc(name(pick))}</span>` : '<span class="r-hidden">?</span>'}
+      </div>`;
+    return shell(`
+      <div class="steps">${s.items.map((_, j) => `<span class="${j < i || (j === i && st.shown) ? 'done' : j === i ? 'now' : ''}">${heart()}</span>`).join('')}</div>
+      <p class="kicker">Qui de nous deux…</p>
+      <h1 class="question">${esc(WHO[s.items[i]])}</h1>
+      <div class="reveal-duo">${card('p1', a)}${card('p2', b)}</div>
+      ${st.shown
+        ? `<p class="verdict center">${same ? `Vous êtes d’accord : c’est ${esc(name(a))} !` : 'Vous n’êtes pas d’accord. À vous d’en débattre…'}</p>
+           <button class="btn primary" data-action="who-next" data-id="${s.id}">${i + 1 < n ? 'Question suivante' : 'Voir le bilan'}</button>`
+        : `<button class="btn primary" data-action="who-reveal" data-id="${s.id}">Révéler</button>`}
+    `, { cls: 'play' });
+  }
+
+  const agree = whoAgree(s);
+  const count = { p1: 0, p2: 0 };
+  ['p1', 'p2'].forEach((p) => s.answers[p].forEach((x) => { count[x]++; }));
+  const most = count.p1 === count.p2 ? null : count.p1 > count.p2 ? 'p1' : 'p2';
+  const msg = agree >= n * .8 ? 'Vous vous voyez exactement pareil.' : agree >= n * .5 ? 'Plutôt d’accord, avec quelques débats en vue.' : 'Vous avez des choses à vous dire…';
+  shell(`
+    <div class="result">
+      <p class="kicker">Bilan de la partie</p>
+      <div class="hearts-row small">${s.items.map((_, i) => heart(s.answers.p1[i] === s.answers.p2[i] ? 'won' : 'lost')).join('')}</div>
+      <p class="pct">${agree}<small> sur ${n}</small></p>
+      <p class="verdict">${msg}</p>
+      <p class="hint">${most ? `${esc(name(most))} a été désigné ${count[most]} fois sur ${n * 2}.` : `Égalité parfaite : ${count.p1} fois chacun.`}</p>
+    </div>
+    <ul class="recap">
+    ${s.items.map((it, i) => {
+      const a = s.answers.p1[i], b = s.answers.p2[i];
+      return a === b
+        ? `<li class="same"><span class="r-q">Qui de nous deux ${esc(WHO[it])}</span><span class="r-a">${heart('mini')} Tous les deux : <b style="color:${color(a)}">${esc(name(a))}</b></span></li>`
+        : `<li><span class="r-q">Qui de nous deux ${esc(WHO[it])}</span><span class="r-a">${esc(name('p1'))} dit <b style="color:${color(a)}">${esc(name(a))}</b>, ${esc(name('p2'))} dit <b style="color:${color(b)}">${esc(name(b))}</b></span></li>`;
+    }).join('')}
+    </ul>
+    <div class="stack">
+      <button class="btn primary" data-action="who-new">Rejouer</button>
+      <button class="btn line" data-action="who-replay" data-id="${s.id}">Revoir la révélation</button>
+    </div>`);
+}
+
+// ---------- Qui me connaît le mieux ----------
+function knowList() {
+  const list = getState().sessions.filter((s) => s.game === 'know').slice().reverse();
+  const o = other(me());
+  shell(`
+    <h1 class="title">Qui me connaît le mieux</h1>
+    <p class="lead">L’un répond à six questions sur lui-même, l’autre devine. Chaque bonne réponse rapporte un point.</p>
+    <div class="stack">
+      <button class="btn primary" data-action="know-new" data-subject="${me()}">${esc(name(o))} devine mes réponses</button>
+      <button class="btn line" data-action="know-new" data-subject="${o}">Je devine les réponses de ${esc(name(o))}</button>
+    </div>
+    ${sessionList(list)}`);
+}
+
+function knowPlay(s) {
+  const turn = sessionTurn(s);
+  if (!turn) return knowResult(s);
+  const subj = s.subject;
+  if (!turn.includes(me())) {
+    const txt = turn[0] === subj
+      ? `${esc(name(subj))} doit d’abord répondre aux questions sur soi.`
+      : `À ${esc(name(other(subj)))} de deviner tes réponses maintenant.`;
+    return shell(`<h1 class="title">Qui me connaît le mieux</h1>${waitBlock(turn[0], txt)}`);
+  }
+  const isSubject = me() === subj;
+  const arr = (isSubject ? s.answers.subject : s.answers.guess) || [];
+  const i = arr.length;
+  const item = KNOW[s.items[i]];
+  shell(`
+    <div class="steps">${s.items.map((_, j) => `<span class="${j < i ? 'done' : j === i ? 'now' : ''}">${heart()}</span>`).join('')}</div>
+    <p class="kicker">${isSubject ? 'Réponds pour toi' : `Qu’a répondu ${esc(name(subj))} ?`}</p>
+    <h1 class="question">${esc(item.q)}</h1>
+    <div class="options" data-key="${s.id}-${i}">
+      ${item.o.map((opt, c) => `<button class="opt" data-action="know-pick" data-id="${s.id}" data-c="${c}">${esc(opt)}</button>`).join('')}
+    </div>`, { cls: 'play' });
+}
+
+function knowResult(s) {
+  const subj = s.subject;
+  const guesser = other(subj);
+  const pts = knowScore(s);
+  const n = s.items.length;
+  const msg = pts === n ? 'Sans faute.' : pts >= n * .66 ? 'Tu connais ta moitié par cœur.' : pts >= n * .33 ? 'Pas mal, peut mieux faire.' : 'Il va falloir se parler un peu plus.';
+  const row = s.items.map((_, i) => (s.answers.guess[i] === s.answers.subject[i] ? heart('won') : heart('lost'))).join('');
+  shell(`
+    <div class="result">
+      <p class="kicker">${esc(name(guesser))} devinait ${esc(name(subj))}</p>
+      <div class="hearts-row">${row}</div>
+      <p class="pct">${pts}<small> sur ${n}</small></p>
+      <p class="verdict">${msg}</p>
+    </div>
+    <ul class="recap">
+    ${s.items.map((it, i) => {
+      const item = KNOW[it];
+      const ok = s.answers.guess[i] === s.answers.subject[i];
+      return `<li class="${ok ? 'same' : ''}"><span class="r-q">${esc(item.q)}</span>
+        <span class="r-a">${ok ? heart('mini') + ' ' : ''}${esc(item.o[s.answers.subject[i]])}${ok ? '' : `<br><span class="miss">${esc(name(guesser))} pensait ${esc(item.o[s.answers.guess[i]])}</span>`}</span></li>`;
+    }).join('')}
+    </ul>
+    <button class="btn primary" data-action="know-new" data-subject="${guesser}">Inverser les rôles</button>`);
+}
+
+function sessionList(list) {
+  if (!list.length) return '<p class="empty">Aucune partie pour l’instant. Lancez la première.</p>';
+  return `<h2 class="sub">Vos parties</h2><div class="sessions">` + list.slice(0, 20).map((s) => {
+    const turn = sessionTurn(s);
+    let status, cls = '';
+    if (!turn) {
+      if (s.game === 'wyr') status = `${wyrScore(s)} % compatibles`;
+      else if (s.game === 'who') status = s.seen?.[me()] ? `D’accord sur ${whoAgree(s)} sur ${s.items.length}` : 'Résultats à découvrir';
+      else status = `${knowScore(s)} sur ${s.items.length} pour ${esc(name(other(s.subject)))}`;
+      if (s.game === 'who' && !s.seen?.[me()]) cls = 'turn';
+    }
+    else if (turn.includes(me())) { status = 'À toi de jouer'; cls = 'turn'; }
+    else status = `En attente de ${esc(name(turn[0]))}`;
+    const label = s.game === 'know' ? `Sur ${esc(name(s.subject))}` : 'Partie';
+    const date = new Date(s.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
+    return `<a class="sess ${cls}" href="#${s.game}-${s.id}"><span><b>${label}</b> du ${date}</span><span class="s-st">${status}</span></a>`;
+  }).join('') + '</div>';
+}
+
+// ---------- Roue du destin ----------
+let wheelPreset = 'film';
+let wheelRot = 0;
+let spinning = false;
+
+function wheelOptions(id) {
+  const custom = getState().wheels?.[id];
+  if (custom?.length) return custom;
+  const p = WHEEL_PRESETS.find((x) => x.id === id);
+  if (p.options === 'players') return [name('p1'), name('p2'), name('p1'), name('p2'), name('p1'), name('p2')];
+  return p.options;
+}
+
+function wheelView() {
+  const opts = wheelOptions(wheelPreset);
+  shell(`
+    <h1 class="title">La roue du destin</h1>
+    <div class="tabs" role="tablist">${WHEEL_PRESETS.map((p) => `<button role="tab" aria-selected="${p.id === wheelPreset}" class="tab" data-action="wheel-preset" data-id="${p.id}">${esc(p.label)}</button>`).join('')}</div>
+    <div class="wheel">
+      <span class="needle">${heart()}</span>
+      <canvas id="wheel" width="320" height="320" style="transform:rotate(${wheelRot}deg)"></canvas>
+    </div>
+    <p class="w-res" id="wheel-result" aria-live="polite"></p>
+    <button class="btn primary" data-action="wheel-spin" ${opts.length < 2 ? 'disabled' : ''}>Lancer la roue</button>
+    <h2 class="sub">Ce qu’il y a sur la roue</h2>
+    <div class="chips">${opts.map((o, i) => `<span class="chip">${esc(o)}<button data-action="wheel-del" data-i="${i}" aria-label="Retirer ${esc(o)}">×</button></span>`).join('')}</div>
+    <form class="add" data-action="wheel-add">
+      <input name="opt" maxlength="30" placeholder="Ajouter un choix" autocomplete="off" required>
+      <button class="btn line" type="submit">Ajouter</button>
+    </form>
+    ${getState().wheels?.[wheelPreset] ? '<p class="foot"><button class="link" data-action="wheel-reset">Revenir à la liste d’origine</button></p>' : ''}
+  `);
+  drawWheel(opts);
+}
+
+function drawWheel(opts) {
+  const cv = document.getElementById('wheel');
+  if (!cv) return;
+  const dpr = window.devicePixelRatio || 1;
+  const size = 320;
+  cv.width = size * dpr;
+  cv.height = size * dpr;
+  const ctx = cv.getContext('2d');
+  ctx.scale(dpr, dpr);
+  const r = size / 2;
+  const seg = (Math.PI * 2) / opts.length;
+  const fills = ['#5E1B3C', '#3B1E4E', '#84203F', '#4D2458', '#6B1F47', '#2F1A40'];
+  opts.forEach((o, i) => {
+    const start = -Math.PI / 2 + i * seg;
+    ctx.beginPath();
+    ctx.moveTo(r, r);
+    ctx.arc(r, r, r - 6, start, start + seg);
+    ctx.closePath();
+    ctx.fillStyle = fills[i % fills.length];
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(232,200,142,.55)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.save();
+    ctx.translate(r, r);
+    ctx.rotate(start + seg / 2);
+    ctx.fillStyle = i % 2 ? '#F6E9EE' : '#E8C88E';
+    ctx.font = '500 15px Jost, system-ui, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(o.length > 15 ? o.slice(0, 14) + '…' : o, r - 22, 0);
+    ctx.restore();
+  });
+  ctx.beginPath();
+  ctx.arc(r, r, r - 6, 0, Math.PI * 2);
+  ctx.strokeStyle = '#E8C88E';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(r, r, 22, 0, Math.PI * 2);
+  ctx.fillStyle = '#160B1B';
+  ctx.fill();
+  ctx.strokeStyle = '#E8C88E';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.save();
+  ctx.translate(r - 9, r - 9);
+  ctx.scale(18 / 24, 18 / 24);
+  ctx.fillStyle = '#FF8FA8';
+  ctx.fill(new Path2D(HEART_PATH));
+  ctx.restore();
+}
+
+function spinWheel() {
+  if (spinning) return;
+  const opts = wheelOptions(wheelPreset);
+  if (opts.length < 2) return;
+  const cv = document.getElementById('wheel');
+  const out = document.getElementById('wheel-result');
+  const segDeg = 360 / opts.length;
+  const idx = Math.floor(Math.random() * opts.length);
+  const jitter = (Math.random() - .5) * segDeg * .7;
+  const target = (((360 - (idx + .5) * segDeg + jitter) % 360) + 360) % 360;
+  wheelRot = wheelRot - (wheelRot % 360) + 360 * 6 + target;
+  spinning = true;
+  out.textContent = '';
+  out.classList.remove('show');
+  const dur = reduceMotion ? 10 : 4600;
+  cv.style.transition = `transform ${dur}ms cubic-bezier(.15,.7,.1,1)`;
+  cv.style.transform = `rotate(${wheelRot}deg)`;
+  setTimeout(() => {
+    spinning = false;
+    out.textContent = opts[idx];
+    out.classList.add('show');
+    burstOn('#wheel-result', 22);
+    try { navigator.vibrate?.(40); } catch { /* ignoré */ }
+  }, dur + 80);
+}
+
+// ---------- Scores ----------
+function scoresView() {
+  const sc = computeScores();
+  const lead = sc.pts.p1 === sc.pts.p2 ? null : sc.pts.p1 > sc.pts.p2 ? 'p1' : 'p2';
+  const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
+  shell(`
+    <h1 class="title">Le tableau des scores</h1>
+    <div class="duo-score">
+      ${['p1', 'p2'].map((p) => `
+        <div class="side ${lead === p ? 'lead' : ''}" style="--c:${color(p)}">
+          <span class="crown">${heart()}</span>
+          <span class="big">${sc.pts[p]}</span>
+          <span class="who-name">${esc(name(p))}</span>
+        </div>`).join('<span class="vs">à</span>')}
+    </div>
+    <p class="lead center">${lead ? `${esc(name(lead))} mène la danse.` : 'Égalité parfaite.'} Les points se gagnent à Qui me connaît le mieux.</p>
+    <ul class="facts">
+      <li><span class="f-n">${sc.agree === null ? '?' : sc.agree + ' %'}</span><span>d’accord en moyenne sur ${plural(sc.whoCount, 'partie')} de Qui de nous deux</span></li>
+      <li><span class="f-n">${sc.compat === null ? '?' : sc.compat + ' %'}</span><span>de compatibilité en moyenne sur ${plural(sc.wyrCount, 'partie')} de Tu préfères</span></li>
+      <li><span class="f-n">${sc.streak}</span><span>${sc.streak > 1 ? 'jours' : 'jour'} d’affilée à répondre tous les deux à la question du jour</span></li>
+      <li><span class="f-n">${sc.days}</span><span>${sc.days > 1 ? 'questions du jour ouvertes' : 'question du jour ouverte'} en tout</span></li>
+      <li><span class="f-n">${sc.knowCount}</span><span>${sc.knowCount > 1 ? 'parties' : 'partie'} de Qui me connaît le mieux</span></li>
+    </ul>`);
+}
+
+// ---------- Réglages ----------
+let confirmReset = false;
+let confirmDelete = false;
+function settingsView() {
+  const u = auth.user;
+  const local = store.MODE === 'local';
+  shell(`
+    <h1 class="title">Réglages</h1>
+    <form class="panel" data-action="rename">
+      ${local
+        ? `<label>Joueur 1<input name="p1" required maxlength="20" value="${esc(name('p1'))}"></label>
+           <label>Joueur 2<input name="p2" required maxlength="20" value="${esc(name('p2'))}"></label>`
+        : `<label>Mon prénom<input name="${me()}" required maxlength="20" value="${esc(name(me()))}"></label>`}
+      <button class="btn primary" type="submit">Enregistrer</button>
+    </form>
+    <div class="panel">
+      ${local
+        ? '<p class="hint">Mode un seul téléphone : les données restent sur cet appareil.</p>'
+        : `<p class="hint">Connecté avec ${esc(u?.email)}</p><button class="btn line" data-action="logout">Me déconnecter</button>`}
+      <a class="btn line" href="#confidentialite">Confidentialité</a>
+    </div>
+    <div class="panel">
+      ${local
+        ? (confirmReset
+          ? `<p><b>Effacer toutes vos parties, dates, souvenirs et réponses ? C’est définitif.</b></p><div class="stack"><button class="btn danger" data-action="reset-yes">Tout effacer</button><button class="btn line" data-action="reset-no">Annuler</button></div>`
+          : '<button class="btn danger line" data-action="reset-ask">Effacer toutes les données</button>')
+        : (confirmDelete
+          ? `<form class="stack" data-action="delete-account">
+              <p><b>Supprimer ton compte ?</b> Tu quittes le couple et ton compte est effacé définitivement. Si ${esc(name(other(me())))} est déjà parti, toutes vos données sont aussi effacées.</p>
+              <label>Confirme avec ton mot de passe<input type="password" name="password" required autocomplete="current-password"></label>
+              <button class="btn danger" type="submit">Supprimer définitivement</button>
+              <button type="button" class="btn line" data-action="delete-no">Annuler</button>
+            </form>`
+          : '<button class="btn danger line" data-action="delete-ask">Supprimer mon compte</button>')}
+    </div>`);
+}
+
+// ---------- Actions ----------
+const actions = {
+  ...nousActions,
+  ...souvenirsActions,
+  'delete-ask'() { confirmDelete = true; render(); },
+  'delete-no'() { confirmDelete = false; render(); },
+  async 'delete-account'(form) {
+    const btn = form.querySelector('[type=submit]');
+    btn.disabled = true;
+    try {
+      await store.deleteAccount(new FormData(form).get('password'));
+      confirmDelete = false;
+      location.hash = '';
+    } catch (e) {
+      auth.error = store.message(e);
+      btn.disabled = false;
+      render();
+    }
+  },
+  setup(form) {
+    const f = new FormData(form);
+    const p1 = f.get('p1').trim(), p2 = f.get('p2').trim();
+    if (!p1 || !p2) return;
+    update((s) => { s.players = { p1: { name: p1 }, p2: { name: p2 } }; s.me = 'p1'; });
+    burst(window.innerWidth / 2, window.innerHeight / 3, 30);
+  },
+  async auth(form) {
+    const f = new FormData(form);
+    const email = (f.get('email') || '').trim();
+    const btn = form.querySelector('[type=submit]');
+    btn.disabled = true;
+    auth.error = '';
+    authMsg = '';
+    try {
+      if (authMode === 'in') await store.signIn(email, f.get('password'));
+      else if (authMode === 'up') await store.signUp(f.get('name').trim(), email, f.get('password'));
+      else { await store.resetPassword(email); authMsg = 'Lien envoyé. Regarde tes e-mails.'; authMode = 'in'; render(); }
+    } catch (e) {
+      auth.error = store.message(e);
+      render();
+    }
+  },
+  'auth-mode'(el) { authMode = el.dataset.m; authMsg = ''; auth.error = ''; render(); },
+  async logout() { await store.signOut(); location.hash = ''; },
+  rename(form) {
+    const f = new FormData(form);
+    update((s) => {
+      for (const p of ['p1', 'p2']) {
+        const v = (f.get(p) || '').trim();
+        if (v && s.players?.[p]) s.players[p].name = v;
+      }
+    });
+    toast('Enregistré');
+  },
+  switch() {
+    store.setMe(other(me()));
+    toast(`À toi, ${name(me())}`);
+  },
+  'switch-to'(el) {
+    store.setMe(el.dataset.p);
+    toast(`À toi, ${name(me())}`);
+  },
+  'daily-answer'(form) {
+    const answer = new FormData(form).get('answer').trim();
+    if (!answer) return;
+    const k = dayKey();
+    const r = form.querySelector('[type=submit]').getBoundingClientRect();
+    burst(r.left + r.width / 2, r.top, 18);
+    update((s) => {
+      s.daily[k] ||= { text: dailyQuestion(k), answers: {} };
+      s.daily[k].answers[s.me] = answer;
+    });
+  },
+  'wyr-new'() {
+    const s = { id: uid(), game: 'wyr', createdAt: Date.now(), items: pickFresh('wyr', WYR.length, WYR_LEN), answers: { p1: [], p2: [] } };
+    update((st) => { st.sessions.push(s); });
+    location.hash = `wyr-${s.id}`;
+  },
+  'wyr-pick'(el) {
+    burst(tap.x, tap.y, 10);
+    el.classList.add('chosen');
+    setTimeout(() => update((st) => {
+      const s = st.sessions.find((x) => x.id === el.dataset.id);
+      const arr = (s.answers[st.me] ||= []);
+      if (arr.length < s.items.length) arr.push(Number(el.dataset.c));
+    }), reduceMotion ? 0 : 260);
+  },
+  'who-new'() {
+    const s = { id: uid(), game: 'who', createdAt: Date.now(), items: pickFresh('who', WHO.length, WHO_LEN), answers: { p1: [], p2: [] }, seen: {} };
+    update((st) => { st.sessions.push(s); });
+    location.hash = `who-${s.id}`;
+  },
+  'who-pick'(el) {
+    burst(tap.x, tap.y, 12);
+    el.classList.add('chosen');
+    setTimeout(() => update((st) => {
+      const s = st.sessions.find((x) => x.id === el.dataset.id);
+      const arr = (s.answers[st.me] ||= []);
+      if (arr.length < s.items.length) arr.push(el.dataset.p);
+    }), reduceMotion ? 0 : 320);
+  },
+  'who-reveal'(el) {
+    const r = revealOf(el.dataset.id);
+    r.shown = true;
+    render();
+    const s = getState().sessions.find((x) => x.id === el.dataset.id);
+    if (s.answers.p1[r.i] === s.answers.p2[r.i]) setTimeout(() => burstOn('.reveal-duo', 26), 450);
+  },
+  'who-next'(el) {
+    const id = el.dataset.id;
+    const r = revealOf(id);
+    const s = getState().sessions.find((x) => x.id === id);
+    if (r.i + 1 < s.items.length) { r.i++; r.shown = false; render(); return; }
+    delete reveals[id];
+    if (s.seen?.[me()]) { render(); return; }
+    update((st) => {
+      const x = st.sessions.find((y) => y.id === id);
+      x.seen ||= {};
+      x.seen[st.me] = true;
+      if (store.MODE === 'local') x.seen[other(st.me)] = true; // sur un seul téléphone, on regarde ensemble
+    });
+  },
+  'who-replay'(el) { reveals[el.dataset.id] = { i: 0, shown: false }; render(); },
+  'know-new'(el) {
+    const s = { id: uid(), game: 'know', createdAt: Date.now(), subject: el.dataset.subject, items: pickFresh('know', KNOW.length, KNOW_LEN), answers: { subject: [], guess: [] } };
+    update((st) => { st.sessions.push(s); });
+    location.hash = `know-${s.id}`;
+  },
+  'know-pick'(el) {
+    burst(tap.x, tap.y, 10);
+    el.classList.add('chosen');
+    setTimeout(() => update((st) => {
+      const s = st.sessions.find((x) => x.id === el.dataset.id);
+      const key = st.me === s.subject ? 'subject' : 'guess';
+      if (key === 'guess' && s.answers.subject.length < s.items.length) return;
+      if (s.answers[key].length < s.items.length) s.answers[key].push(Number(el.dataset.c));
+    }), reduceMotion ? 0 : 260);
+  },
+  'wheel-preset'(el) { wheelPreset = el.dataset.id; wheelRot = 0; render(); },
+  'wheel-spin'() { spinWheel(); },
+  'wheel-add'(form) {
+    const v = new FormData(form).get('opt').trim();
+    if (!v) return;
+    const opts = [...wheelOptions(wheelPreset), v];
+    update((s) => { s.wheels[wheelPreset] = opts; });
+  },
+  'wheel-del'(el) {
+    const opts = wheelOptions(wheelPreset).filter((_, i) => i !== Number(el.dataset.i));
+    update((s) => { if (opts.length) s.wheels[wheelPreset] = opts; else delete s.wheels[wheelPreset]; });
+  },
+  'wheel-reset'() { update((s) => { delete s.wheels[wheelPreset]; }); },
+  'reset-ask'() { confirmReset = true; render(); },
+  'reset-no'() { confirmReset = false; render(); },
+  'reset-yes'() { confirmReset = false; location.hash = ''; store.resetAll(); },
+};
+
+let lock = false; // une seule réponse par question, même en tapant vite
+app.addEventListener('click', (e) => {
+  tap = { x: e.clientX, y: e.clientY };
+  const el = e.target.closest('[data-action]');
+  if (!el || el.tagName === 'FORM') return;
+  const fn = actions[el.dataset.action];
+  if (!fn) return;
+  e.preventDefault();
+  if (el.dataset.action.endsWith('-pick')) {
+    if (lock) return;
+    lock = true;
+    setTimeout(() => { lock = false; }, 500);
+  }
+  fn(el, e);
+});
+app.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const fn = actions[e.target.dataset.action];
+  if (fn) fn(e.target, e);
+});
+
+// ---------- Navigation (#daily, #wyr, #wyr-<id>, #know-<id>, #wheel, #scores, #reglages) ----------
+function render() {
+  if (spinning) return;
+  if (!auth.ready) return splashView();
+  if (store.MODE === 'firebase') {
+    if (!auth.user) return loginView();
+    if (!auth.joined) return auth.error ? blockedView() : splashView();
+  }
+  const s = getState();
+  if (!s.players?.p1) return setupView();
+
+  const hash = location.hash.replace(/^#/, '');
+  const route = hash.split('-')[0];
+  const id = hash.split('-').slice(1).join('-');
+  if (route !== 'reglages') { confirmReset = false; confirmDelete = false; }
+  const findSession = (game) => s.sessions.find((x) => x.id === id && x.game === game);
+
+  switch (route) {
+    case 'daily': return dailyView();
+    case 'wyr': { const ss = id && findSession('wyr'); return ss ? wyrPlay(ss) : wyrList(); }
+    case 'who': { const ss = id && findSession('who'); return ss ? whoPlay(ss) : whoList(); }
+    case 'know': { const ss = id && findSession('know'); return ss ? knowPlay(ss) : knowList(); }
+    case 'wheel': return wheelView();
+    case 'scores': return scoresView();
+    case 'reglages': return settingsView();
+    case 'jouer': return playView();
+    case 'nous': return nousView();
+    case 'souvenirs': return souvenirsView();
+    case 'confidentialite': return privacyView();
+    default: return todayView();
+  }
+}
+
+initCoupleViews({
+  esc, name, color, heart, avatar, shell, getState, update, me, other, dayKey, formatDate, dailyText,
+  isMyTurn, isDone, sessionTitle, computeScores, burst, burstOn, toast, uid, render, store,
+  get tap() { return tap; },
+});
+window.addEventListener('hashchange', render);
+window.addEventListener('online', render);
+window.addEventListener('offline', render);
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch { /* non disponible ici */ }
+}
+subscribe(render);
+startSky(document.getElementById('sky'));
+render();
+store.init();

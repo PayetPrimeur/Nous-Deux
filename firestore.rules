@@ -1,0 +1,25 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Un seul document par couple. Les deux premiers comptes qui s'y inscrivent
+    // en deviennent membres, ensuite il est verrouillé.
+    match /couples/{coupleId} {
+      function signedIn() { return request.auth != null; }
+      function isMember() { return signedIn() && request.auth.uid in resource.data.uids; }
+
+      allow get: if signedIn() && (resource == null || isMember() || resource.data.uids.size() < 2);
+
+      allow create: if signedIn() && request.resource.data.uids == [request.auth.uid];
+
+      allow update: if (isMember() && request.resource.data.uids == resource.data.uids)
+        // un membre peut quitter le couple (suppression de compte)
+        || (isMember() && request.resource.data.uids == resource.data.uids.removeAll([request.auth.uid]))
+        || (signedIn()
+            && !(request.auth.uid in resource.data.uids)
+            && resource.data.uids.size() < 2
+            && request.resource.data.uids == resource.data.uids.concat([request.auth.uid]));
+
+      allow list, delete: if false;
+    }
+  }
+}
