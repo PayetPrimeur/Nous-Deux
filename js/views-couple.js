@@ -168,7 +168,7 @@ export function todayView() {
     <section>
       <h2 class="sub">À faire</h2>
       ${todo.length
-        ? `<div class="sessions">${todo.map((x) => `<a class="sess turn" href="#${x.game}-${x.id}"><span><b>${esc(sessionTitle(x))}</b></span><span class="s-st">${isMyTurn(x) ? 'À toi de jouer' : h.needsGate(x) ? 'À découvrir ensemble' : 'Résultats à découvrir'}</span></a>`).join('')}</div>`
+        ? `<div class="pcs">${todo.map((x) => h.sessionCard(x, { showGame: true })).join('')}</div>`
         : '<p class="empty">Rien en attente. <a class="link" href="#jouer">Lancer un jeu</a></p>'}
     </section>
 
@@ -200,6 +200,7 @@ export function playView() {
     <h2 class="sub">Les jeux, chacun à son rythme</h2>
     <nav class="menu">
       ${game('#who', 'Qui de nous deux', 'Désignez-vous en secret, puis comparez', pending('who'))}
+      ${game('#tier', 'Tier list à deux', 'Placez dix éléments de S à F, ensemble', false)}
       ${game('#wyr', 'Tu préfères', 'Huit dilemmes, un score de compatibilité', pending('wyr'))}
       ${game('#know', 'Qui me connaît le mieux', 'L’un répond, l’autre devine', pending('know'))}
       ${game('#daily', 'La question du jour', 'Une question par jour, rien que pour vous', false)}

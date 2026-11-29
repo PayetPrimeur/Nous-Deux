@@ -2,7 +2,7 @@ import * as store from './store.js';
 import { DAILY, WYR, KNOW, WHO, WHEEL_PRESETS } from './data.js';
 import { DAILY_CHOICE } from './questions/daily-choice.js';
 import { startSky } from './sky.js';
-import { initLiveViews, liveView, liveActions, liveTick, liveBanner } from './views-live.js';
+import { initLiveViews, liveView, liveActions, liveTick, liveBanner, tierHubView } from './views-live.js';
 import { initAgendaViews, agendaView, agendaActions, todayAgenda, homeAgenda } from './views-agenda.js';
 import { initCoupleViews, todayView, playView, nousView, souvenirsView, privacyView, nousActions, souvenirsActions } from './views-couple.js';
 
@@ -176,7 +176,7 @@ const TAB_ICONS = {
   souvenirs: '<path d="M8 3h8M9 3v3.2C6.8 7.3 6 9.2 6 11v7a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-7c0-1.8-.8-3.7-3-4.8V3"/><path d="M9.5 14.5h5"/>',
 };
 const TABS = [['today', '', 'Accueil'], ['play', 'jouer', 'Jouer'], ['nous', 'nous', 'Nous'], ['souvenirs', 'souvenirs', 'Souvenirs']];
-const GAME_ROUTES = ['wyr', 'know', 'who', 'wheel', 'scores', 'soiree'];
+const GAME_ROUTES = ['wyr', 'know', 'who', 'wheel', 'scores', 'soiree', 'tier'];
 function routeParts() {
   const hash = location.hash.replace(/^#/, '');
   return { route: hash.split('-')[0], id: hash.split('-').slice(1).join('-') };
@@ -472,7 +472,7 @@ function sendNudge(kind, href = '') {
   lastNudgeSent = Date.now();
   store.setField(['nudge'], { from: me(), at: Date.now(), kind, href });
   burst(tap.x, tap.y, kind === 'kiss' ? 26 : 12);
-  if (kind !== 'live') toast(kind === 'kiss' ? `Bisou envoyé à ${name(other(me()))}` : `${name(other(me()))} est prévenu·e`);
+  if (kind !== 'live' && kind !== 'tier') toast(kind === 'kiss' ? `Bisou envoyé à ${name(other(me()))}` : `${name(other(me()))} est prévenu·e`);
 }
 function nudgeSeen() { try { return Number(localStorage.getItem('nudgeSeen') || 0); } catch { return 0; } }
 function checkNudge() {
@@ -484,10 +484,10 @@ function checkNudge() {
   ov.className = 'nudge-ov';
   ov.innerHTML = `<div class="nudge-card">
       <div class="nudge-heart">${heart()}</div>
-      <p>${n.kind === 'kiss' ? `${esc(from)} t’envoie un bisou` : n.kind === 'live' ? `${esc(from)} lance une Soirée à deux !` : `${esc(from)} t’attend pour découvrir vos réponses !`}</p>
+      <p>${n.kind === 'kiss' ? `${esc(from)} t’envoie un bisou` : n.kind === 'live' ? `${esc(from)} lance une Soirée à deux !` : n.kind === 'tier' ? `${esc(from)} te propose une tier list !` : `${esc(from)} t’attend pour découvrir vos réponses !`}</p>
       ${n.kind === 'kiss'
         ? '<button class="btn primary" data-n="kiss">Renvoyer un bisou</button>'
-        : `<a class="btn primary" href="${esc(n.href || '#')}" data-n="go">${n.kind === 'live' ? 'Rejoindre' : 'J’arrive'}</a>`}
+        : `<a class="btn primary" href="${esc(n.href || '#')}" data-n="go">${n.kind === 'live' || n.kind === 'tier' ? 'Rejoindre' : 'J’arrive'}</a>`}
       <button class="link" data-n="close">Fermer</button>
     </div>`;
   document.body.appendChild(ov);
@@ -841,23 +841,64 @@ function knowResult(s) {
     <button class="btn primary" data-action="know-new" data-subject="${guesser}">Inverser les rôles</button>`);
 }
 
+// ---------- Cartes de parties ----------
+// Progression de chacun dans une partie (0 à 1) et ce qu'il reste à faire
+function sessionProgress(s, p) {
+  const n = s.items.length;
+  if (s.game === 'know') {
+    const role = p === s.subject ? 'subject' : 'guess';
+    return { done: (s.answers[role] || []).length, n, role };
+  }
+  return { done: (s.answers[p] || []).length, n };
+}
+function sessionState(s) {
+  const turn = sessionTurn(s);
+  if (!turn && needsGate(s)) return { key: 'gate', cta: 'Découvrir ensemble', tone: 'rose' };
+  if (!turn && s.game === 'who' && !s.seen?.[me()]) return { key: 'gate', cta: 'Découvrir', tone: 'rose' };
+  if (!turn) return { key: 'done' };
+  if (turn.includes(me())) return { key: 'mine', cta: 'À toi de jouer', tone: 'gold' };
+  return { key: 'wait', cta: `${name(turn[0])} joue…`, tone: 'mute' };
+}
+function sessionResult(s) {
+  if (s.game === 'wyr') return `${wyrScore(s)} %`;
+  if (s.game === 'who') return `${whoAgree(s)}/${s.items.length}`;
+  return `${knowScore(s)}/${s.items.length}`;
+}
+const GAME_SHORT = { wyr: 'Tu préfères', who: 'Qui de nous deux', know: 'Qui me connaît' };
+const shortDate = (t) => new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }).replace('.', '');
+function sessionCard(s, { showGame = false } = {}) {
+  const st = sessionState(s);
+  const sub = s.game === 'know' ? `${name(other(s.subject))} devine ${name(s.subject)}` : `Lancée le ${shortDate(s.createdAt)}`;
+  const pl = (p) => {
+    const pr = sessionProgress(s, p);
+    const pct = Math.round((pr.done / pr.n) * 100);
+    const finished = pr.done >= pr.n;
+    return `<div class="pc-pl ${finished ? 'fin' : ''}" style="--c:${color(p)}">
+      ${avatar(p, 'sm')}
+      <span class="pc-bar"><span style="width:${pct}%"></span></span>
+      <span class="pc-n">${finished ? heart('mini') : `${pr.done}/${pr.n}`}</span>
+    </div>`;
+  };
+  return `<a class="pc ${st.key}" href="#${s.game}-${s.id}">
+    <div class="pc-head">
+      <span class="pc-title">${showGame ? esc(GAME_SHORT[s.game]) : esc(s.game === 'know' ? `Sur ${name(s.subject)}` : 'Partie')}</span>
+      <span class="pc-sub">${esc(sub)}</span>
+    </div>
+    <div class="pc-players">${pl('p1')}${pl('p2')}</div>
+    <span class="pc-cta ${st.tone}">${st.key === 'wait' ? `<span class="dots-t"><i></i><i></i><i></i></span> ` : ''}${esc(st.cta)}</span>
+  </a>`;
+}
 function sessionList(list) {
   if (!list.length) return '<p class="empty">Aucune partie pour l’instant. Lancez la première.</p>';
-  return `<h2 class="sub">Vos parties</h2><div class="sessions">` + list.slice(0, 20).map((s) => {
-    const turn = sessionTurn(s);
-    let status, cls = '';
-    if (!turn && needsGate(s)) { status = 'Prêts à découvrir vos réponses ?'; cls = 'turn'; } else if (!turn) {
-      if (s.game === 'wyr') status = `${wyrScore(s)} % compatibles`;
-      else if (s.game === 'who') status = s.seen?.[me()] ? `D’accord sur ${whoAgree(s)} sur ${s.items.length}` : 'Résultats à découvrir';
-      else status = `${knowScore(s)} sur ${s.items.length} pour ${esc(name(other(s.subject)))}`;
-      if (s.game === 'who' && !s.seen?.[me()]) cls = 'turn';
-    }
-    else if (turn.includes(me())) { status = 'À toi de jouer'; cls = 'turn'; }
-    else status = `En attente de ${esc(name(turn[0]))}`;
-    const label = s.game === 'know' ? `Sur ${esc(name(s.subject))}` : 'Partie';
-    const date = new Date(s.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
-    return `<a class="sess ${cls}" href="#${s.game}-${s.id}"><span><b>${label}</b> du ${date}</span><span class="s-st">${status}</span></a>`;
-  }).join('') + '</div>';
+  const active = list.filter((s) => sessionState(s).key !== 'done');
+  const done = list.filter((s) => sessionState(s).key === 'done').slice(0, 12);
+  return `
+    ${active.length ? `<h2 class="sub">En cours</h2><div class="pcs">${active.map((s) => sessionCard(s)).join('')}</div>` : ''}
+    ${done.length ? `<h2 class="sub">Terminées</h2><div class="pdone">${done.map((s) => `
+      <a class="pd" href="#${s.game}-${s.id}">
+        <span class="pd-score">${esc(sessionResult(s))}</span>
+        <span class="pd-date">${esc(s.game === 'know' ? `Sur ${name(s.subject)}` : shortDate(s.createdAt))}</span>
+      </a>`).join('')}</div>` : ''}`;
 }
 
 // ---------- Roue du destin ----------
@@ -1336,6 +1377,7 @@ function render() {
     case 'nous': return nousView();
     case 'agenda': return agendaView(id);
     case 'soiree': return liveView();
+    case 'tier': return tierHubView(id);
     case 'souvenirs': return souvenirsView();
     case 'confidentialite': return privacyView();
     default: return todayView();
@@ -1344,7 +1386,7 @@ function render() {
 
 const helpers = {
   esc, name, color, heart, avatar, shell, getState, update, me, other, dayKey, formatDate, dailyText,
-  isMyTurn, isDone, needsGate, sessionTitle, computeScores, burst, burstOn, toast, uid, render, store, todayAgenda, homeAgenda, sendNudge, liveBanner,
+  isMyTurn, isDone, needsGate, sessionTitle, computeScores, burst, burstOn, toast, uid, render, store, todayAgenda, homeAgenda, sendNudge, liveBanner, sessionCard,
   get tap() { return tap; },
 };
 initCoupleViews(helpers);

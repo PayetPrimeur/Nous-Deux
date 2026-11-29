@@ -65,7 +65,7 @@ const ansOf = (L, i, p) => L.ans?.[i]?.[p] || {};
 const complete = (a, r) => {
   if (r?.type === 'avocat') return typeof a.arg === 'string' && a.arg.length > 0;
   if (r?.type === 'rank') return Array.isArray(a.r) && a.r.length === r.o.length;
-  if (r?.type === 'tier') return Array.isArray(a.t) && a.t.length === r.o.length && a.t.every(Number.isInteger);
+  if (r?.type === 'tier') return false; // la tier list avance élément par élément (voir tierTick)
   return Number.isInteger(a.s) && Number.isInteger(a.b);
 };
 // Écart de classement : points pour chaque élément à la même place, et l'élément qui vous sépare le plus
@@ -86,6 +86,13 @@ function roundPoints(L, i) {
   const b = ansOf(L, i, 'p2');
   const pts = { p1: 0, p2: 0 };
   const why = [];
+  if (r.type === 'tier') {
+    // +1 chacun pour chaque élément placé d'accord du premier coup
+    const T = L.tl?.[i];
+    const first = (T?.first || []).filter(Boolean).length;
+    if (T && T.k >= r.o.length) { pts.p1 += first * r.x; pts.p2 += first * r.x; }
+    return { pts, why };
+  }
   if (!complete(a, r) || !complete(b, r)) return { pts, why };
   const v0 = L.votes?.[i] || {};
   if (r.type === 'avocat') {
@@ -94,13 +101,7 @@ function roundPoints(L, i) {
     if (Number.isInteger(v0.p2)) pts.p1 += v0.p2 * r.x;
     return { pts, why };
   }
-  if (r.type === 'tier') {
-    // +1 chacun par élément placé dans le même tier
-    const sameT = a.t.filter((x, k) => x === b.t[k]).length;
-    pts.p1 += sameT * r.x; pts.p2 += sameT * r.x;
-    if (sameT === r.o.length) why.push(['both', 'same']);
-    return { pts, why };
-  }
+
   if (r.type === 'rank') {
     const { sameSpots } = rankCompare(r, a, b);
     pts.p1 += sameSpots * r.x; pts.p2 += sameSpots * r.x;
@@ -140,6 +141,7 @@ export function liveView() {
 }
 
 function scoreBar(L) {
+  if (L.kind === 'tier') return '';
   const t = totals(L);
   const { name, color, esc } = h;
   return `<div class="live-score">
@@ -177,12 +179,12 @@ function lobbyScreen(L) {
         <span class="g-mid">${heart()}</span>
         <span class="g-p ${joined(other(L.by)) ? 'ok' : ''} ${h.store.isOnline(other(L.by)) ? 'on' : ''}">${avatar(other(L.by), 'lg')}<small>${joined(other(L.by)) ? 'Prêt·e' : 'Attendu·e'}</small></span>
       </div>
-      <p class="gate-title">${iStarted ? `On attend ${esc(name(o))}…` : `${esc(name(L.by))} lance une Soirée à deux !`}</p>
-      <p class="hint center">${iStarted ? 'La soirée commence dès que vous êtes là tous les deux.' : 'Environ 20 minutes de jeu ensemble. Prêt·e ?'}</p>
+      <p class="gate-title">${iStarted ? `On attend ${esc(name(o))}…` : L.kind === 'tier' ? `${esc(name(L.by))} te propose une tier list !` : `${esc(name(L.by))} lance une Soirée à deux !`}</p>
+      <p class="hint center">${L.kind === 'tier' ? `Thème : <b>${esc(L.rounds[0].q)}</b>. Vous placez chaque élément ensemble.` : iStarted ? 'La soirée commence dès que vous êtes là tous les deux.' : 'Environ 20 minutes de jeu ensemble. Prêt·e ?'}</p>
       ${iStarted
-        ? `<button class="btn line" data-action="nudge" data-kind="live" data-href="#soiree">Prévenir ${esc(name(o))}</button>`
-        : '<button class="btn primary" data-action="live-join">Rejoindre la soirée</button>'}
-      <button class="link" data-action="live-quit">Annuler la soirée</button>
+        ? `<button class="btn line" data-action="nudge" data-kind="${L.kind === 'tier' ? 'tier' : 'live'}" data-href="#soiree">Prévenir ${esc(name(o))}</button>`
+        : `<button class="btn primary" data-action="live-join">${L.kind === 'tier' ? 'C’est parti' : 'Rejoindre la soirée'}</button>`}
+      <button class="link" data-action="live-quit">Annuler</button>
     </div>`, { cls: 'play' });
 }
 
@@ -285,12 +287,87 @@ function roundScreen(L) {
     <h1 class="question">${esc(r.q)}</h1>
     ${body}
     ${reactBar()}
-    <p class="foot"><button class="link" data-action="live-quit">Arrêter la soirée</button></p>`, { cls: 'play' });
+    <p class="foot"><button class="link" data-action="live-quit">${L.kind === 'tier' ? 'Arrêter la tier list' : 'Arrêter la soirée'}</button></p>`, { cls: 'play' });
 }
 
 // ---------- L'avocat du diable et le classement ----------
 let rankDraft = { key: '', arr: [] };
-let tierDraft = { key: '', t: [] };
+// ---------- La tier list, remplie ensemble élément par élément ----------
+const tlOf = (L, i) => L.tl?.[i] || { k: 0, stage: 'vote', v: {}, a: {}, placed: [], first: [] };
+export function tierBoard(L, r, i, { final = false, T: given = null } = {}) {
+  const { esc, heart } = h;
+  const T = given || tlOf(L, i);
+  const placed = T.placed || [];
+  return `<div class="tboard ${final ? 'final' : ''}">${TIERS.map((X, ti) => {
+    const items = r.o.map((x, k) => ({ x, k })).filter((e) => placed[e.k] === ti);
+    return `<div class="trow"><span class="tlabel t${X}">${X}</span><span class="titems">${items.map((e) => `<span class="titem ${T.first?.[e.k] ? 'both' : ''} ${!final && e.k === T.k - 1 ? 'new' : ''}">${esc(e.x)}${T.first?.[e.k] ? ` <i>${heart('mini')}</i>` : ''}</span>`).join('')}</span></div>`;
+  }).join('')}</div>`;
+}
+function tierButtons(i, field, voter, chosen) {
+  return `<div class="tier-pick">${TIERS.map((X, ti) => `<button class="tchip big t${X} ${chosen === ti ? 'on' : ''}" data-action="live-tl" data-i="${i}" data-f="${field}" data-p="${voter}" data-t="${ti}" aria-pressed="${chosen === ti}">${X}</button>`).join('')}</div>`;
+}
+function tierPlay(L, r, i) {
+  const { esc, name, color, me, other } = h;
+  const T = tlOf(L, i);
+  const n = r.o.length;
+  const item = r.o[T.k];
+  const local = h.store.MODE === 'local';
+  const o = other(me());
+  let zone;
+  if (T.stage === 'agree') {
+    const a = T.a || {};
+    const mismatch = Number.isInteger(a.p1) && Number.isInteger(a.p2) && a.p1 !== a.p2;
+    zone = `
+      <p class="tl-split"><span style="color:${color('p1')}">${esc(name('p1'))} : <b>${TIERS[T.v.p1]}</b></span><span style="color:${color('p2')}">${esc(name('p2'))} : <b>${TIERS[T.v.p2]}</b></span></p>
+      <p class="debate-t">Mettez-vous d’accord !</p>
+      ${mismatch ? `<p class="hint center">Pas encore : ${esc(name('p1'))} dit ${TIERS[a.p1]}, ${esc(name('p2'))} dit ${TIERS[a.p2]}. Discutez…</p>` : '<p class="hint center">Choisissez le même tier tous les deux pour le placer.</p>'}
+      ${local
+        ? ['p1', 'p2'].map((p) => `<p class="tl-who" style="color:${color(p)}">${esc(name(p))}</p>${tierButtons(i, 'a', p, a[p])}`).join('')
+        : tierButtons(i, 'a', me(), a[me()])}`;
+  } else {
+    const v = T.v || {};
+    zone = local
+      ? ['p1', 'p2'].map((p) => `<p class="tl-who" style="color:${color(p)}">${esc(name(p))}${Number.isInteger(v[p]) ? ' a choisi' : ''}</p>${Number.isInteger(v[p]) ? '<p class="hint">Choix caché jusqu’à ce que vous ayez voté tous les deux.</p>' : tierButtons(i, 'v', p, null)}`).join('')
+      : Number.isInteger(v[me()])
+        ? `<p class="hint center">Ton choix : <b>${TIERS[v[me()]]}</b>. ${Number.isInteger(v[o]) ? '' : `${esc(name(o))} réfléchit…`}</p>`
+        : tierButtons(i, 'v', me(), null);
+  }
+  return `
+    <div class="tl-current">
+      <span class="hint">Élément ${Math.min(T.k + 1, n)} sur ${n}</span>
+      <span class="tl-item">${esc(item || '')}</span>
+    </div>
+    ${zone}
+    ${tierBoard(L, r, i)}`;
+}
+// Avance la tier list quand les deux ont voté (exécuté chez les deux, de façon idempotente)
+function tierTick(L) {
+  const r = L.rounds?.[L.i];
+  if (!r || r.type !== 'tier' || L.phase !== 'answer') return;
+  const T = tlOf(L, L.i);
+  const i = L.i;
+  const both = (o) => Number.isInteger(o?.p1) && Number.isInteger(o?.p2);
+  if ((T.stage === 'vote' && both(T.v)) || (T.stage === 'agree' && both(T.a) && T.a.p1 === T.a.p2)) {
+    const k = T.k;
+    mut((X, st) => {
+      const Y = X.tl?.[i];
+      if (!Y || Y.k !== k || X.i !== i) return;
+      const finish = (tier, firstTry) => {
+        Y.placed[k] = tier; Y.first[k] = firstTry; Y.k = k + 1; Y.v = {}; Y.a = {}; Y.stage = 'vote';
+        if (Y.k >= r.o.length) {
+          X.phase = 'reveal';
+          const sid = h.uid();
+          X.savedId = sid;
+          st.tierlists = [...(st.tierlists || []), { id: sid, q: r.q, o: r.o, placed: Y.placed, first: Y.first, at: Date.now() }].slice(-50);
+        }
+      };
+      if (Y.stage === 'vote' && both(Y.v)) {
+        if (Y.v.p1 === Y.v.p2) finish(Y.v.p1, true);
+        else { Y.stage = 'agree'; Y.a = {}; }
+      } else if (Y.stage === 'agree' && both(Y.a) && Y.a.p1 === Y.a.p2) finish(Y.a.p1, false);
+    });
+  }
+}
 function waitingFor(o, text) {
   const { esc, name, avatar } = h;
   return `<div class="waiting live-wait">
@@ -305,18 +382,9 @@ function specialAnswer(L, r, i, mine, theirs) {
   const elapsed = Math.max(0, (Date.now() - (L.roundAt || Date.now())) / 1000);
   const total = r.type === 'avocat' ? ARG_TIME : r.type === 'tier' ? TIER_TIME : ANSWER_TIME;
   const timer = `<div class="timer"><span style="animation-duration:${total}s;animation-delay:-${Math.min(elapsed, total)}s"></span></div>`;
-  if (complete(mine, r)) return waitingFor(o, complete(theirs, r) ? 'a fini' : r.type === 'avocat' ? 'prépare sa plaidoirie…' : r.type === 'tier' ? 'remplit sa tier list…' : 'fait son classement…');
-  if (r.type === 'tier') {
-    if (tierDraft.key !== `${L.id}-${i}-${me()}`) tierDraft = { key: `${L.id}-${i}-${me()}`, t: r.o.map(() => null) };
-    const left = tierDraft.t.filter((x) => x === null).length;
-    return `${timer}
-      <p class="kicker">Place chaque élément, de S (le top absolu) à F (jamais de la vie)</p>
-      <ul class="tier-form">${r.o.map((x, k) => `
-        <li><span class="tf-item">${esc(x)}</span>
-          <span class="tf-tiers" role="radiogroup" aria-label="${esc(x)}">${TIERS.map((T, ti) => `<button class="tchip t${T} ${tierDraft.t[k] === ti ? 'on' : ''}" role="radio" aria-checked="${tierDraft.t[k] === ti}" data-action="live-tier" data-k="${k}" data-t="${ti}">${T}</button>`).join('')}</span>
-        </li>`).join('')}</ul>
-      <button class="btn primary" data-action="live-tier-ok" data-i="${i}" ${left ? 'disabled' : ''}>${left ? `Encore ${left} à placer` : 'Valider ma tier list'}</button>`;
-  }
+  if (r.type === 'tier') return tierPlay(L, r, i);
+  if (complete(mine, r)) return waitingFor(o, complete(theirs, r) ? 'a fini' : r.type === 'avocat' ? 'prépare sa plaidoirie…' : 'fait son classement…');
+  if (r.type === 'tier') return tierPlay(L, r, i);
   if (r.type === 'avocat') {
     const myside = r.o[r.roles[me()]];
     const theirside = r.o[r.roles[o]];
@@ -348,7 +416,7 @@ function specialReveal(L, r, i) {
   const a = ansOf(L, i, 'p1');
   const b = ansOf(L, i, 'p2');
   const { pts } = roundPoints(L, i);
-  const next = `<button class="btn primary" data-action="live-next" data-i="${i}">${i + 1 < L.rounds.length ? 'Manche suivante' : 'Voir le résultat'}</button>`;
+  const next = `<button class="btn primary" data-action="live-next" data-i="${i}">${L.kind === 'tier' ? 'Terminer' : i + 1 < L.rounds.length ? 'Manche suivante' : 'Voir le résultat'}</button>`;
   if (r.type === 'avocat') {
     const v = L.votes?.[i] || {};
     const plea = (p, x) => `<article class="plea" style="--c:${color(p)}"><span class="hint">${esc(name(p))} défend <b>${esc(r.o[r.roles[p]])}</b></span><p>« ${esc(x.arg)} »</p></article>`;
@@ -367,20 +435,8 @@ function specialReveal(L, r, i) {
       ${done ? next : ''}`;
   }
   if (r.type === 'tier') {
-    // tableau commun : chaque tier montre les éléments de chacun, avec leurs initiales
-    const ini = (p) => esc(name(p).charAt(0).toUpperCase());
-    const rows = TIERS.map((T, ti) => {
-      const items = r.o.map((x, k) => ({ x, k, p1: a.t[k] === ti, p2: b.t[k] === ti })).filter((e) => e.p1 || e.p2);
-      return `<div class="trow"><span class="tlabel t${T}">${T}</span><span class="titems">${items.map((e) => `<span class="titem ${e.p1 && e.p2 ? 'both' : ''}">${esc(e.x)} <i style="color:${e.p1 && e.p2 ? 'var(--rose)' : color(e.p1 ? 'p1' : 'p2')}">${e.p1 && e.p2 ? heart('mini') : e.p1 ? ini('p1') : ini('p2')}</i></span>`).join('')}</span></div>`;
-    }).join('');
-    const sameT = a.t.filter((x, k) => x === b.t[k]).length;
-    const gaps = r.o.map((x, k) => ({ x, k, d: Math.abs(a.t[k] - b.t[k]) })).filter((g) => g.d >= 3).sort((m, n) => n.d - m.d).slice(0, 2);
-    return `<div class="tboard">${rows}</div>
-      <p class="hint center">${heart('mini')} = même tier pour vous deux. Sinon, l’initiale montre qui l’a placé là.</p>
-      <p class="verdict center">${sameT} élément${sameT > 1 ? 's' : ''} au même tier sur ${r.o.length}</p>
-      ${gaps.length ? `<p class="talk">${gaps.map((g) => `« ${esc(g.x)} » : ${TIERS[a.t[g.k]]} pour ${esc(name('p1'))}, ${TIERS[b.t[g.k]]} pour ${esc(name('p2'))}`).join('<br>')}<br>Il va falloir s’expliquer !</p>` : ''}
-      <p class="hint center">Cette manche : +${pts.p1} chacun</p>
-      ${next}`;
+    const firsts = (tlOf(L, i).first || []).filter(Boolean).length;
+    return tierBoard(L, r, i, { final: true }) + `<p class="verdict center">${firsts} élément${firsts > 1 ? 's' : ''} placé${firsts > 1 ? 's' : ''} d’accord du premier coup</p><p class="hint center">${h.heart('mini')} Votre tier list est enregistrée dans « Vos tier lists ».</p>${L.kind === 'tier' ? '' : `<p class="hint center">Cette manche : +${pts.p1} chacun</p>`}` + next;
   }
   // classement
   const { sameSpots, gap, posA, posB } = rankCompare(r, a, b);
@@ -430,6 +486,11 @@ function reactBar() {
 }
 
 // ---------- Mise à jour partagée ----------
+function initTier(L, i) {
+  if (L.rounds[i]?.type !== 'tier') return;
+  L.tl ||= {};
+  L.tl[i] ||= { k: 0, stage: 'vote', v: {}, a: {}, placed: L.rounds[i].o.map(() => -1), first: L.rounds[i].o.map(() => false) };
+}
 const live = (st) => st.live;
 function mut(fn) { h.update((st) => { if (st.live) fn(st.live, st); }); }
 
@@ -441,8 +502,8 @@ export const liveActions = {
     if (h.store.MODE !== 'local') h.sendNudge('live', '#soiree');
     location.hash = 'soiree';
   },
-  'live-join'() { mut((L, st) => { L.joined ||= {}; L.joined[st.me] = Date.now(); L.status = 'playing'; L.phase = 'intro'; }); },
-  'live-go'(el) { const i = Number(el.dataset.i); mut((L) => { if (L.i === i && L.phase === 'intro') { L.phase = 'answer'; L.roundAt = Date.now(); } }); },
+  'live-join'() { mut((L, st) => { L.joined ||= {}; L.joined[st.me] = Date.now(); L.status = 'playing'; L.phase = L.kind === 'tier' ? 'answer' : 'intro'; L.roundAt = Date.now(); initTier(L, 0); }); },
+  'live-go'(el) { const i = Number(el.dataset.i); mut((L) => { if (L.i === i && L.phase === 'intro') { L.phase = 'answer'; L.roundAt = Date.now(); initTier(L, i); } }); },
   'live-self'(el) {
     const i = Number(el.dataset.i), k = Number(el.dataset.k);
     h.burst(h.tap.x, h.tap.y, 8);
@@ -462,6 +523,13 @@ export const liveActions = {
   },
   'live-next'(el) {
     const i = Number(el.dataset.i);
+    const cur = h.getState().live;
+    if (cur?.kind === 'tier') {
+      const sid = cur.savedId;
+      h.update((st) => { st.live = null; });
+      location.hash = sid ? `tier-${sid}` : 'tier';
+      return;
+    }
     mut((L, st) => {
       if (L.i !== i) return;
       if (i + 1 >= L.rounds.length) {
@@ -476,6 +544,7 @@ export const liveActions = {
       L.i = i + 1;
       L.phase = L.rounds[i + 1].act !== L.rounds[i].act ? 'intro' : 'answer';
       L.roundAt = Date.now();
+      initTier(L, i + 1);
     });
   },
   'live-arg'(form) {
@@ -493,23 +562,17 @@ export const liveActions = {
     h.render();
   },
   'live-rank-reset'() { rankDraft.arr = []; h.render(); },
-  'live-tier'(el) {
-    tierDraft.t[Number(el.dataset.k)] = Number(el.dataset.t);
-    h.render();
-  },
-  'live-tier-ok'(el) {
-    const i = Number(el.dataset.i);
-    if (tierDraft.t.some((x) => x === null)) return;
-    const t = tierDraft.t.slice();
-    h.burst(h.tap.x, h.tap.y, 14);
-    h.store.setField(['live', 'ans', String(i), h.me(), 't'], t);
-  },
   'live-rank-ok'(el) {
     const i = Number(el.dataset.i);
     const arr = rankDraft.arr.slice();
     rankDraft.arr = [];
     h.burst(h.tap.x, h.tap.y, 12);
     h.store.setField(['live', 'ans', String(i), h.me(), 'r'], arr);
+  },
+  'live-tl'(el) {
+    const i = Number(el.dataset.i);
+    h.burst(h.tap.x, h.tap.y, 8);
+    h.store.setField(['live', 'tl', String(i), el.dataset.f, el.dataset.p], Number(el.dataset.t));
   },
   'live-rate'(el) {
     const i = Number(el.dataset.i);
@@ -521,7 +584,25 @@ export const liveActions = {
     flyReaction(e, true);
     h.store.setField(['live', 'react'], { from: h.me(), e, at: Date.now() });
   },
-  'live-quit'() { h.update((st) => { st.live = null; }); location.hash = 'jouer'; },
+  'live-quit'() { const k = h.getState().live?.kind; h.update((st) => { st.live = null; }); location.hash = k === 'tier' ? 'tier' : 'jouer'; },
+  'tier-start'(el) {
+    const v = el.dataset.k;
+    const used = new Set((h.getState().tierlists || []).map((t) => t.q));
+    const pool = TIERLISTS.map((_, i) => i).filter((i) => !used.has(TIERLISTS[i].q));
+    const i = v === 'rand' ? (pool.length ? pool[Math.floor(Math.random() * pool.length)] : Math.floor(Math.random() * TIERLISTS.length)) : Number(v);
+    const r = { type: 'tier', q: TIERLISTS[i].q, o: TIERLISTS[i].o, act: 0, x: 1, k: `tier:${i}` };
+    const L = { id: h.uid(), kind: 'tier', by: h.me(), startedAt: Date.now(), status: 'lobby', joined: { [h.me()]: Date.now() }, rounds: [r], i: 0, phase: 'answer', ans: {}, votes: {} };
+    if (h.store.MODE === 'local') { L.status = 'playing'; L.joined = { p1: 1, p2: 1 }; initTier(L, 0); }
+    h.update((st) => { st.live = L; });
+    if (h.store.MODE !== 'local') h.sendNudge('tier', '#soiree');
+    location.hash = 'soiree';
+  },
+  'tier-del'(el) {
+    const id = el.dataset.id;
+    h.update((st) => { st.tierlists = (st.tierlists || []).filter((t) => t.id !== id); });
+    location.hash = 'tier';
+    h.toast('Tier list supprimée');
+  },
   'live-close'() { h.update((st) => { st.live = null; }); location.hash = 'jouer'; },
   'live-again'() { liveActions['live-start'](); },
 };
@@ -547,6 +628,7 @@ export function liveTick() {
     if (Date.now() - rx.at < 8000) for (let k = 0; k < 5; k++) setTimeout(() => flyReaction(rx.e, false), k * 120);
   }
   // les deux ont répondu et parié : on révèle
+  tierTick(L);
   const cur = L.rounds?.[L.i];
   if (L.status === 'playing' && L.phase === 'answer' && complete(ansOf(L, L.i, 'p1'), cur) && complete(ansOf(L, L.i, 'p2'), cur)) {
     const i = L.i;
@@ -572,8 +654,49 @@ export function liveBanner() {
   const L = h.getState().live;
   if (!L || L.status === 'done') return '';
   const { esc, name, heart, me } = h;
+  if (L.kind === 'tier') {
+    if (L.status === 'lobby' && L.by !== me()) return `<a href="#soiree" class="live-banner pulse">${heart()}<span><b>${esc(name(L.by))} te propose une tier list !</b><br>${esc(L.rounds[0].q)}, touche pour jouer</span></a>`;
+    return `<a href="#soiree" class="live-banner">${heart()}<span><b>Tier list en cours</b><br>${esc(L.rounds[0].q)}, touche pour reprendre</span></a>`;
+  }
   if (L.status === 'lobby' && L.by !== me()) {
     return `<a href="#soiree" class="live-banner pulse">${heart()}<span><b>${esc(name(L.by))} lance une Soirée à deux !</b><br>Touche pour rejoindre</span></a>`;
   }
   return `<a href="#soiree" class="live-banner">${heart()}<span><b>Soirée à deux en cours</b><br>Manche ${Math.min(L.i + 1, L.rounds.length)} sur ${L.rounds.length}, touche pour reprendre</span></a>`;
+}
+
+
+// ---------- Page « Tier lists » : en lancer une, revoir celles enregistrées ----------
+export function tierHubView(id = '') {
+  const { esc } = h;
+  const saved = (h.getState().tierlists || []).slice().reverse();
+  if (id) {
+    const t = saved.find((x) => x.id === id);
+    if (!t) { location.hash = 'tier'; return; }
+    const fake = { tl: { 0: { placed: t.placed, first: t.first, k: t.o.length } } };
+    return h.shell(`
+      <p class="kicker">${new Date(t.at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+      <h1 class="title">${esc(t.q)}</h1>
+      ${tierBoard(fake, { o: t.o }, 0, { final: true })}
+      <p class="hint center">${h.heart('mini')} = placé d’accord du premier coup</p>
+      <button class="link danger-link" data-action="tier-del" data-id="${t.id}">Supprimer cette tier list</button>`);
+  }
+  const L = h.getState().live;
+  const usedQ = new Set(saved.map((t) => t.q));
+  h.shell(`
+    <h1 class="title">Tier list à deux</h1>
+    <p class="lead">Un thème, dix éléments. Vous les placez ensemble de S à F, un par un. Quand vous n’êtes pas d’accord… il faut se mettre d’accord.</p>
+    ${L && L.status !== 'done' ? liveBanner() : `
+      <button class="btn primary" data-action="tier-start" data-k="rand">Un thème au hasard</button>
+      <details class="themes"><summary>Choisir le thème</summary>
+        <div class="chips suggest">${TIERLISTS.map((t, i) => `<button class="chip ${usedQ.has(t.q) ? 'done' : ''}" data-action="tier-start" data-k="${i}">${esc(t.q)}</button>`).join('')}</div>
+      </details>`}
+    ${saved.length ? `<h2 class="sub">Vos tier lists</h2>
+      <div class="tl-saved">${saved.map((t) => {
+        const top = t.o.filter((_, k) => t.placed[k] === 0).slice(0, 3);
+        return `<a class="tls" href="#tier-${t.id}">
+          <span class="tls-q">${esc(t.q)}</span>
+          <span class="tls-top"><span class="tlabel tS">S</span>${top.length ? esc(top.join(', ')) : '<span class="hint">rien en S</span>'}</span>
+          <span class="tls-date">${new Date(t.at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }).replace('.', '')}</span>
+        </a>`;
+      }).join('')}</div>` : ''}`);
 }
