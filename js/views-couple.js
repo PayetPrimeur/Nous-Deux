@@ -310,6 +310,7 @@ export function nousView() {
       <ul class="facts">
         <li><span class="f-n">${sc.streak}</span><span>${sc.streak > 1 ? 'jours' : 'jour'} d’affilée à répondre tous les deux à la question du jour</span></li>
         <li><span class="f-n">${sc.days}</span><span>${sc.days > 1 ? 'questions du jour ouvertes' : 'question du jour ouverte'} ensemble</span></li>
+        <li><span class="f-n">${sc.sameDays}</span><span>${sc.sameDays > 1 ? 'questions du jour' : 'question du jour'} où vous avez répondu pareil</span></li>
         <li><span class="f-n">${sc.agree === null ? '?' : sc.agree + ' %'}</span><span>d’accord en moyenne à Qui de nous deux</span></li>
         <li><span class="f-n">${sc.compat === null ? '?' : sc.compat + ' %'}</span><span>de compatibilité à Tu préfères</span></li>
         <li><span class="f-n">${(s.memories || []).length}</span><span>souvenirs dans le bocal</span></li>
@@ -431,8 +432,17 @@ export function souvenirsView() {
   document.body.classList.toggle('noscroll', !!viewer);
 }
 
+// Petit « hasard » stable par photo : même inclinaison à chaque affichage
+function seeded(id, n) {
+  let x = 0;
+  for (const ch of String(id)) x = (x * 31 + ch.charCodeAt(0)) | 0;
+  return Math.abs(x) % n;
+}
+const handDate = (d) => d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+let editingCaption = false;
+
 function albumBlock() {
-  const { esc, name } = h;
+  const { esc } = h;
   const list = store().getPhotos().slice().sort((a, b) => photoDate(b) - photoDate(a) || b.createdAt - a.createdAt);
   const groups = [];
   list.forEach((p) => {
@@ -440,18 +450,33 @@ function albumBlock() {
     if (!groups.length || groups.at(-1).label !== label) groups.push({ label, items: [] });
     groups.at(-1).items.push(p);
   });
+  const tapes = ['rose', 'gold', 'lilac'];
+  const pola = (p, i) => {
+    const r = (seeded(p.id, 7) - 3) * 1.1;
+    const wide = i % 5 === 0 && i > 0;
+    return `
+      <button class="pola ${wide ? 'wide' : ''}" style="--r:${r}deg" data-action="open-photo" data-id="${p.id}" aria-label="Ouvrir la photo${p.caption ? ` : ${esc(p.caption)}` : ''}">
+        <span class="tape ${tapes[seeded(p.id + 't', 3)]}" style="--t:${(seeded(p.id + 'r', 9) - 4) * 2}deg"></span>
+        <img src="${p.data}" alt="" loading="lazy" decoding="async">
+        <span class="pola-cap">${esc(p.caption || handDate(photoDate(p)))}</span>
+      </button>`;
+  };
   return `
     <label class="btn primary file-btn ${uploading ? 'busy' : ''}">
-      ${uploading ? `Envoi de la photo ${uploading.done + 1} sur ${uploading.total}…` : 'Ajouter des photos'}
+      ${uploading ? `Ajout de la photo ${uploading.done + 1} sur ${uploading.total}…` : 'Coller de nouvelles photos'}
       <input type="file" accept="image/*" multiple data-change="add-photos" ${uploading ? 'disabled' : ''}>
     </label>
-    ${groups.length ? groups.map((g) => `
-      <h2 class="sub">${esc(g.label)}</h2>
-      <div class="grid-ph">${g.items.map((p) => `
-        <button class="ph" data-action="open-photo" data-id="${p.id}" aria-label="Ouvrir la photo du ${photoDate(p).toLocaleDateString('fr-FR')}">
-          <img src="${p.data}" alt="" loading="lazy" decoding="async">
-        </button>`).join('')}</div>`).join('')
-      : `<div class="empty-album">${h.heart()}<p>Votre album est vide.<br>Ajoutez vos plus belles photos à deux.</p></div>`}`;
+    ${groups.length ? groups.map((g, gi) => `
+      <section class="page" style="--pr:${gi % 2 ? .6 : -.5}deg">
+        <h2 class="page-title">${esc(g.label)} ${h.heart()}</h2>
+        <div class="polas">${g.items.map(pola).join('')}</div>
+        <span class="page-count">${g.items.length} souvenir${g.items.length > 1 ? 's' : ''}</span>
+      </section>`).join('')
+      : `<section class="page empty-page">
+          <h2 class="page-title">Notre album ${h.heart()}</h2>
+          <div class="pola ghost" style="--r:-3deg"><span class="tape rose" style="--t:-4deg"></span><span class="ghost-img"></span><span class="pola-cap">Votre première photo ici</span></div>
+          <p class="hand-note">Collez-y vos plus beaux moments à deux.</p>
+        </section>`}`;
 }
 
 function viewerBlock() {
@@ -461,6 +486,7 @@ function viewerBlock() {
   if (i < 0) { viewer = null; return ''; }
   const p = list[i];
   const mem = (h.getState().memories || []).find((m) => m.photoId === p.id);
+  const cap = p.caption || mem?.text || '';
   return `
     <div class="viewer" role="dialog" aria-label="Photo">
       <div class="v-top">
@@ -470,15 +496,21 @@ function viewerBlock() {
       </div>
       <div class="v-img" data-swipe="1">
         ${i > 0 ? `<button class="v-nav prev" data-action="nav-photo" data-id="${list[i - 1].id}" aria-label="Photo précédente">‹</button>` : ''}
-        <img src="${p.data}" alt="">
+        <figure class="v-pola" style="--r:${(seeded(p.id, 7) - 3) * .6}deg">
+          <span class="tape gold" style="--t:-3deg"></span>
+          <img src="${p.data}" alt="">
+          ${editingCaption
+            ? `<form class="cap-form" data-action="save-caption" data-id="${p.id}"><input name="caption" maxlength="80" value="${esc(p.caption || '')}" placeholder="Écris une légende…" aria-label="Légende"><button class="btn primary" type="submit">OK</button></form>`
+            : `<figcaption>${cap ? esc(cap) : `<span class="cap-empty">${handDate(photoDate(p))}</span>`}</figcaption>`}
+        </figure>
         ${i < list.length - 1 ? `<button class="v-nav next" data-action="nav-photo" data-id="${list[i + 1].id}" aria-label="Photo suivante">›</button>` : ''}
       </div>
       <div class="v-info">
-        ${mem ? `<p class="v-cap">${esc(mem.text)}</p>` : ''}
-        <p class="hint">${photoDate(p).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}, ajoutée par <span style="color:${color(p.by)}">${esc(name(p.by))}</span></p>
+        <p class="hint">${handDate(photoDate(p))}, collée par <span style="color:${color(p.by)}">${esc(name(p.by))}</span></p>
+        ${!editingCaption ? `<button class="link" data-action="edit-caption">${p.caption ? 'Modifier la légende' : 'Écrire une légende'}</button>` : ''}
         ${confirmPhotoDel
           ? `<div class="row-btns"><button class="btn danger" data-action="del-photo" data-id="${p.id}">Supprimer</button><button class="btn line" data-action="del-photo-no">Garder</button></div>`
-          : '<button class="link danger-link" data-action="del-photo-ask">Supprimer cette photo</button>'}
+          : '<button class="link danger-link" data-action="del-photo-ask">Retirer cette photo de l’album</button>'}
       </div>
     </div>`;
 }
@@ -598,9 +630,16 @@ export const souvenirsActions = {
     if (drawn === el.dataset.id) drawn = null;
     h.update((s) => { s.memories = (s.memories || []).filter((x) => x.id !== el.dataset.id); });
   },
-  'open-photo'(el) { viewer = el.dataset.id; confirmPhotoDel = false; h.render(); },
-  'nav-photo'(el) { viewer = el.dataset.id; confirmPhotoDel = false; h.render(); },
-  'close-photo'() { viewer = null; confirmPhotoDel = false; h.render(); },
+  'open-photo'(el) { viewer = el.dataset.id; confirmPhotoDel = false; editingCaption = false; h.render(); },
+  'nav-photo'(el) { viewer = el.dataset.id; confirmPhotoDel = false; editingCaption = false; h.render(); },
+  'close-photo'() { viewer = null; confirmPhotoDel = false; editingCaption = false; h.render(); },
+  'edit-caption'() { editingCaption = true; h.render(); setTimeout(() => document.querySelector('.cap-form input')?.focus(), 0); },
+  async 'save-caption'(form) {
+    const caption = new FormData(form).get('caption').trim();
+    editingCaption = false;
+    try { await store().setPhotoCaption(form.dataset.id, caption); } catch { h.toast('Légende non enregistrée'); }
+    h.render();
+  },
   'del-photo-ask'() { confirmPhotoDel = true; h.render(); },
   'del-photo-no'() { confirmPhotoDel = false; h.render(); },
   async 'del-photo'(el) {

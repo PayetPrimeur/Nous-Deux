@@ -44,7 +44,11 @@ service cloud.firestore {
           && request.resource.data.data is string
           && request.resource.data.data.size() < 900000
           && request.resource.data.by in ['p1', 'p2'];
-        allow update: if false;
+        // seule la légende peut être modifiée
+        allow update: if member()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['caption'])
+          && request.resource.data.caption is string
+          && request.resource.data.caption.size() <= 80;
       }
     }
   }

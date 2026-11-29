@@ -1,5 +1,6 @@
 import * as store from './store.js';
 import { DAILY, WYR, KNOW, WHO, WHEEL_PRESETS } from './data.js';
+import { DAILY_CHOICE } from './questions/daily-choice.js';
 import { startSky } from './sky.js';
 import { initAgendaViews, agendaView, agendaActions, todayAgenda } from './views-agenda.js';
 import { initCoupleViews, todayView, playView, nousView, souvenirsView, privacyView, nousActions, souvenirsActions } from './views-couple.js';
@@ -49,21 +50,32 @@ function pickFresh(game, len, n) {
   return shuffle([...Array(len).keys()]).sort((a, b) => used[a] - used[b]).slice(0, n);
 }
 // Ordre des questions du jour : mélangé une fois pour toutes (toujours le même ordre sur les deux téléphones)
-let dailyOrder = null;
-function dailyQuestion(key) {
-  if (!dailyOrder) {
-    let seed = 1312;
-    const rand = () => { // mulberry32
-      seed = (seed + 0x6D2B79F5) | 0;
-      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-    dailyOrder = shuffle([...Array(DAILY.length).keys()], rand);
-  }
-  return DAILY[dailyOrder[dayIndex(key) % DAILY.length]];
+// Questions du jour : 2 jours sur 3 à choix, 1 jour sur 3 en réponse libre.
+// L'ordre est mélangé une fois pour toutes (le même sur les deux téléphones).
+function seededOrder(n, seed) {
+  const rand = () => { // mulberry32
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return shuffle([...Array(n).keys()], rand);
 }
-const dailyText = (rec, key) => rec?.text ?? (typeof rec?.q === 'number' ? DAILY[rec.q] : dailyQuestion(key));
+let orders = null;
+function dailyQuestion(key) {
+  if (!orders) orders = { open: seededOrder(DAILY.length, 1312), choice: seededOrder(DAILY_CHOICE.length, 2024) };
+  const n = dayIndex(key);
+  if (n % 3 === 2) return { text: DAILY[orders.open[Math.floor(n / 3) % DAILY.length]] };
+  const c = DAILY_CHOICE[orders.choice[(n - Math.floor((n + 1) / 3)) % DAILY_CHOICE.length]];
+  return { text: c.q, o: c.o };
+}
+// Question d'un jour : celle enregistrée à la première réponse, sinon celle du calendrier
+const dailyQ = (rec, key) => (rec?.text ? { text: rec.text, o: rec.o } : typeof rec?.q === 'number' ? { text: DAILY[rec.q] } : dailyQuestion(key));
+const dailyText = (rec, key) => dailyQ(rec, key).text;
+// Une réponse : texte libre (ancien format) ou { c: choix, note }
+const answerChoice = (a) => (a && typeof a === 'object' ? a.c : null);
+const answerNote = (a) => (typeof a === 'string' ? a : a?.note || '');
+
 function toast(msg) {
   document.querySelector('.toast')?.remove();
   const t = document.createElement('div');
@@ -146,7 +158,12 @@ function computeScores() {
   const compat = wyr.length ? Math.round(wyr.reduce((t, s) => t + wyrScore(s), 0) / wyr.length) : null;
   const who = done.filter((s) => s.game === 'who');
   const agree = who.length ? Math.round(who.reduce((t, s) => t + whoAgree(s) / s.items.length, 0) / who.length * 100) : null;
-  return { pts, compat, agree, whoCount: who.length, wyrCount: wyr.length, knowCount: done.filter((s) => s.game === 'know').length, days: dailyDoneKeys().length, streak: dailyStreak() };
+  const sameDays = dailyDoneKeys().filter((k) => {
+    const r = getState().daily[k];
+    const c1 = answerChoice(r.answers.p1);
+    return c1 !== null && c1 === answerChoice(r.answers.p2);
+  }).length;
+  return { sameDays, pts, compat, agree, whoCount: who.length, wyrCount: wyr.length, knowCount: done.filter((s) => s.game === 'know').length, days: dailyDoneKeys().length, streak: dailyStreak() };
 }
 
 // ---------- Mise en page ----------
@@ -368,35 +385,59 @@ function sessionTitle(x) {
 
 // ---------- Question du jour ----------
 const celebrated = new Set();
+let dailyPick = null; // choix sélectionné avant de sceller
 function dailyView() {
   const s = getState();
   const k = dayKey();
   const d = s.daily[k] || { answers: {} };
-  const q = dailyText(s.daily[k], k);
+  const q = dailyQ(s.daily[k], k);
   const mine = d.answers[me()];
   const theirs = d.answers[other(me())];
   let body;
   let celebrate = false;
+  let same = false;
+
+  const answerBlock = (p, a) => {
+    const c = answerChoice(a);
+    const note = answerNote(a);
+    return `<article class="answer" style="--c:${color(p)}">
+      ${c !== null && q.o ? `<p class="a-choice">${esc(q.o[c])}</p>` : ''}
+      ${note ? `<p>${esc(note)}</p>` : ''}
+      <span class="sign">${esc(name(p))}</span>
+    </article>`;
+  };
 
   if (!mine) {
-    body = `
-      <form class="write" data-action="daily-answer">
-        <textarea name="answer" rows="6" required maxlength="1000" placeholder="Écris ta réponse…"></textarea>
-        <p class="hint">${esc(name(other(me())))} ne la lira qu’après avoir répondu à son tour.</p>
-        <button class="btn primary" type="submit">Sceller ma réponse</button>
-      </form>`;
+    if (q.o) {
+      body = `
+        <form class="write" data-action="daily-answer">
+          <div class="options daily-opts" role="radiogroup" aria-label="Ta réponse">
+            ${q.o.map((o, i) => `<button type="button" role="radio" aria-checked="${dailyPick === i}" class="opt ${dailyPick === i ? 'chosen' : ''}" data-action="daily-pick" data-c="${i}">${esc(o)}</button>`).join('')}
+          </div>
+          <textarea name="answer" rows="2" maxlength="500" placeholder="Un petit mot en plus ? (facultatif)"></textarea>
+          <p class="hint">${esc(name(other(me())))} ne verra ta réponse qu’après avoir répondu à son tour.</p>
+          <button class="btn primary" type="submit" ${dailyPick === null ? 'disabled' : ''}>Sceller ma réponse</button>
+        </form>`;
+    } else {
+      body = `
+        <form class="write" data-action="daily-answer">
+          <textarea name="answer" rows="6" required maxlength="1000" placeholder="Écris ta réponse…"></textarea>
+          <p class="hint">${esc(name(other(me())))} ne la lira qu’après avoir répondu à son tour.</p>
+          <button class="btn primary" type="submit">Sceller ma réponse</button>
+        </form>`;
+    }
   } else if (!theirs) {
     body = waitBlock(other(me()), `Ta réponse est scellée.<br>Elle s’ouvrira quand ${esc(name(other(me())))} aura répondu.`);
   } else {
     celebrate = !celebrated.has(k);
     celebrated.add(k);
-    body = `<div class="answers ${celebrate ? 'reveal' : ''}">${['p1', 'p2'].map((p) => `
-      <article class="answer" style="--c:${color(p)}">
-        <p>${esc(d.answers[p])}</p>
-        <span class="sign">${esc(name(p))}</span>
-      </article>`).join('')}
-    </div>
-    <p class="hint center">Une nouvelle question vous attend demain.</p>`;
+    const c1 = answerChoice(d.answers.p1);
+    const c2 = answerChoice(d.answers.p2);
+    same = q.o && c1 !== null && c1 === c2;
+    body = `
+      ${q.o ? `<p class="match ${same ? 'yes' : ''}">${same ? `${heart()} Vous avez répondu pareil !` : 'Vous n’avez pas répondu pareil… À vous d’en parler.'}</p>` : ''}
+      <div class="answers ${celebrate ? 'reveal' : ''}">${answerBlock('p1', d.answers.p1)}${answerBlock('p2', d.answers.p2)}</div>
+      <p class="hint center">Une nouvelle question vous attend demain.</p>`;
   }
 
   const history = dailyDoneKeys().filter((x) => x !== k).slice(0, 30);
@@ -404,18 +445,26 @@ function dailyView() {
     <h2 class="sub">Les jours d’avant</h2>
     <div class="history">
     ${history.map((hk) => {
-      const h = s.daily[hk];
-      return `<details><summary><span class="h-date">${esc(formatDate(hk, { day: 'numeric', month: 'long' }))}</span><span class="h-q">${esc(dailyText(h, hk))}</span></summary>
-        ${['p1', 'p2'].map((p) => `<p><span style="color:${color(p)}">${esc(name(p))}</span> ${esc(h.answers[p])}</p>`).join('')}
+      const rec = s.daily[hk];
+      const hq = dailyQ(rec, hk);
+      const line = (p) => {
+        const a = rec.answers[p];
+        const c = answerChoice(a);
+        const parts = [c !== null && hq.o ? hq.o[c] : '', answerNote(a)].filter(Boolean);
+        return `<p><span style="color:${color(p)}">${esc(name(p))}</span> ${esc(parts.join(', '))}</p>`;
+      };
+      const isSame = hq.o && answerChoice(rec.answers.p1) !== null && answerChoice(rec.answers.p1) === answerChoice(rec.answers.p2);
+      return `<details><summary><span class="h-date">${esc(formatDate(hk, { day: 'numeric', month: 'long' }))}${isSame ? ` ${heart('mini')}` : ''}</span><span class="h-q">${esc(hq.text)}</span></summary>
+        ${line('p1')}${line('p2')}
       </details>`;
     }).join('')}</div>` : '';
 
   shell(`
-    <p class="kicker">${esc(formatDate(k))}</p>
-    <h1 class="question">${esc(q)}</h1>
+    <p class="kicker">${esc(formatDate(k))}${q.o ? '' : ', réponse libre'}</p>
+    <h1 class="question">${esc(q.text)}</h1>
     ${body}
     ${histHtml}`);
-  if (celebrate) setTimeout(() => burstOn('.answers', 28), 350);
+  if (celebrate) setTimeout(() => burstOn('.answers', same ? 40 : 24), 350);
 }
 
 // ---------- Tu préfères ----------
@@ -910,14 +959,30 @@ const actions = {
     store.setMe(el.dataset.p);
     toast(`À toi, ${name(me())}`);
   },
+  'daily-pick'(el) {
+    dailyPick = Number(el.dataset.c);
+    const form = el.closest('form');
+    form.querySelectorAll('.opt').forEach((b, i) => { b.classList.toggle('chosen', i === dailyPick); b.setAttribute('aria-checked', String(i === dailyPick)); });
+    form.querySelector('[type=submit]').disabled = false;
+    burst(tap.x, tap.y, 6);
+  },
   'daily-answer'(form) {
-    const answer = new FormData(form).get('answer').trim();
-    if (!answer) return;
     const k = dayKey();
+    const q = dailyQ(getState().daily[k], k);
+    const note = (new FormData(form).get('answer') || '').trim();
+    let answer;
+    if (q.o) {
+      if (dailyPick === null) return;
+      answer = note ? { c: dailyPick, note } : { c: dailyPick };
+    } else {
+      if (!note) return;
+      answer = note;
+    }
+    dailyPick = null;
     const r = form.querySelector('[type=submit]').getBoundingClientRect();
     burst(r.left + r.width / 2, r.top, 18);
     update((s) => {
-      s.daily[k] ||= { text: dailyQuestion(k), answers: {} };
+      s.daily[k] ||= { text: q.text, ...(q.o ? { o: q.o } : {}), answers: {} };
       s.daily[k].answers[s.me] = answer;
     });
   },

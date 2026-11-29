@@ -293,6 +293,17 @@ export async function addPhoto(p) {
   }
   await fb.F.setDoc(fb.F.doc(photosCol(), p.id), p);
 }
+export async function setPhotoCaption(id, caption) {
+  if (MODE === 'local') {
+    const p = photos.find((x) => x.id === id);
+    if (!p) return;
+    p.caption = caption;
+    await idbPut(p);
+    emitPhotos();
+    return;
+  }
+  await fb.F.updateDoc(fb.F.doc(photosCol(), id), { caption });
+}
 export async function deletePhoto(id) {
   if (MODE === 'local') {
     await idbDel(id);
