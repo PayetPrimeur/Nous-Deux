@@ -135,6 +135,8 @@ export function todayView() {
     </section>
 
     ${todayMs.filter((m) => m.auto).map((m) => `<div class="celebrate">${heart()} <span>Aujourd’hui : <b>${esc(m.label)}</b></span></div>`).join('')}
+    ${h.liveBanner()}
+
     <a href="#daily" class="letter ${letterState}">
       <span class="seal">${heart()}</span>
       <span class="l-kicker">La question du jour</span>
@@ -189,6 +191,13 @@ export function playView() {
     </a>`;
   h.shell(`
     <h1 class="title">Ce soir, on joue à…</h1>
+    ${h.liveBanner() || `<a href="#soiree" class="live-card">
+      <span class="lc-kicker">En direct, à deux</span>
+      <span class="lc-title">Soirée à deux</span>
+      <span class="lc-desc">20 minutes de jeu en même temps sur vos deux téléphones : paris, débats et un gage pour le perdant.</span>
+      <span class="btn primary">Lancer une soirée</span>
+    </a>`}
+    <h2 class="sub">Les jeux, chacun à son rythme</h2>
     <nav class="menu">
       ${game('#who', 'Qui de nous deux', 'Désignez-vous en secret, puis comparez', pending('who'))}
       ${game('#wyr', 'Tu préfères', 'Huit dilemmes, un score de compatibilité', pending('wyr'))}

@@ -2,6 +2,7 @@ import * as store from './store.js';
 import { DAILY, WYR, KNOW, WHO, WHEEL_PRESETS } from './data.js';
 import { DAILY_CHOICE } from './questions/daily-choice.js';
 import { startSky } from './sky.js';
+import { initLiveViews, liveView, liveActions, liveTick, liveBanner } from './views-live.js';
 import { initAgendaViews, agendaView, agendaActions, todayAgenda, homeAgenda } from './views-agenda.js';
 import { initCoupleViews, todayView, playView, nousView, souvenirsView, privacyView, nousActions, souvenirsActions } from './views-couple.js';
 
@@ -175,7 +176,7 @@ const TAB_ICONS = {
   souvenirs: '<path d="M8 3h8M9 3v3.2C6.8 7.3 6 9.2 6 11v7a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-7c0-1.8-.8-3.7-3-4.8V3"/><path d="M9.5 14.5h5"/>',
 };
 const TABS = [['today', '', 'Accueil'], ['play', 'jouer', 'Jouer'], ['nous', 'nous', 'Nous'], ['souvenirs', 'souvenirs', 'Souvenirs']];
-const GAME_ROUTES = ['wyr', 'know', 'who', 'wheel', 'scores'];
+const GAME_ROUTES = ['wyr', 'know', 'who', 'wheel', 'scores', 'soiree'];
 function routeParts() {
   const hash = location.hash.replace(/^#/, '');
   return { route: hash.split('-')[0], id: hash.split('-').slice(1).join('-') };
@@ -471,7 +472,7 @@ function sendNudge(kind, href = '') {
   lastNudgeSent = Date.now();
   store.setField(['nudge'], { from: me(), at: Date.now(), kind, href });
   burst(tap.x, tap.y, kind === 'kiss' ? 26 : 12);
-  toast(kind === 'kiss' ? `Bisou envoyé à ${name(other(me()))}` : `${name(other(me()))} est prévenu·e`);
+  if (kind !== 'live') toast(kind === 'kiss' ? `Bisou envoyé à ${name(other(me()))}` : `${name(other(me()))} est prévenu·e`);
 }
 function nudgeSeen() { try { return Number(localStorage.getItem('nudgeSeen') || 0); } catch { return 0; } }
 function checkNudge() {
@@ -483,10 +484,10 @@ function checkNudge() {
   ov.className = 'nudge-ov';
   ov.innerHTML = `<div class="nudge-card">
       <div class="nudge-heart">${heart()}</div>
-      <p>${n.kind === 'kiss' ? `${esc(from)} t’envoie un bisou` : `${esc(from)} t’attend pour découvrir vos réponses !`}</p>
+      <p>${n.kind === 'kiss' ? `${esc(from)} t’envoie un bisou` : n.kind === 'live' ? `${esc(from)} lance une Soirée à deux !` : `${esc(from)} t’attend pour découvrir vos réponses !`}</p>
       ${n.kind === 'kiss'
         ? '<button class="btn primary" data-n="kiss">Renvoyer un bisou</button>'
-        : `<a class="btn primary" href="${esc(n.href || '#')}" data-n="go">J’arrive</a>`}
+        : `<a class="btn primary" href="${esc(n.href || '#')}" data-n="go">${n.kind === 'live' ? 'Rejoindre' : 'J’arrive'}</a>`}
       <button class="link" data-n="close">Fermer</button>
     </div>`;
   document.body.appendChild(ov);
@@ -1062,6 +1063,7 @@ const actions = {
   ...nousActions,
   ...souvenirsActions,
   ...agendaActions,
+  ...liveActions,
   'delete-ask'() { confirmDelete = true; render(); },
   'delete-no'() { confirmDelete = false; render(); },
   async 'delete-account'(form) {
@@ -1333,6 +1335,7 @@ function render() {
     case 'jouer': return playView();
     case 'nous': return nousView();
     case 'agenda': return agendaView(id);
+    case 'soiree': return liveView();
     case 'souvenirs': return souvenirsView();
     case 'confidentialite': return privacyView();
     default: return todayView();
@@ -1341,11 +1344,12 @@ function render() {
 
 const helpers = {
   esc, name, color, heart, avatar, shell, getState, update, me, other, dayKey, formatDate, dailyText,
-  isMyTurn, isDone, needsGate, sessionTitle, computeScores, burst, burstOn, toast, uid, render, store, todayAgenda, homeAgenda,
+  isMyTurn, isDone, needsGate, sessionTitle, computeScores, burst, burstOn, toast, uid, render, store, todayAgenda, homeAgenda, sendNudge, liveBanner,
   get tap() { return tap; },
 };
 initCoupleViews(helpers);
 initAgendaViews(helpers);
+initLiveViews(helpers);
 window.addEventListener('hashchange', render);
 // À minuit pile, l'app passe au nouveau jour (question, humeur…) même si elle reste ouverte
 let lastDay = dayKey();
@@ -1357,7 +1361,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch { /* non disponible ici */ }
 }
 subscribe(render);
-subscribe(() => { checkNudge(); checkReveals(); });
+subscribe(() => { checkNudge(); checkReveals(); liveTick(); });
 // Présence : toutes les 40 s tant que l'app est ouverte, et l'écran « Prêts ? » se rafraîchit
 setInterval(() => store.touchPresence(), 40000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) store.touchPresence(); });

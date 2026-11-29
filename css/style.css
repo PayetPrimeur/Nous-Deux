@@ -731,3 +731,60 @@ body.noscroll { overflow: hidden; }
 .ha-label .mini { color: var(--gold); }
 .ha-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .ha-actions .btn { padding: 13px 10px; font-size: .92rem; }
+
+/* ---------- Soirée à deux ---------- */
+.live-card { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 22px 20px 20px; border-radius: 26px; overflow: hidden;
+  border: 1px solid rgba(255, 143, 168, .4);
+  background: radial-gradient(90% 80% at 100% 0%, rgba(255, 143, 168, .35), transparent 60%), radial-gradient(80% 80% at 0% 100%, rgba(59, 30, 78, .9), transparent 70%), linear-gradient(160deg, #4a1a3a, #2a1230);
+  box-shadow: 0 30px 60px -30px rgba(155, 35, 72, .9); }
+.lc-kicker { display: inline-flex; align-items: center; gap: 8px; font-size: .8rem; color: #6fe3a6; }
+.lc-kicker::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #6fe3a6; animation: ping 2s infinite; }
+.lc-title { font-family: var(--serif); font-style: italic; font-size: 2.2rem; line-height: 1; }
+.lc-desc { color: var(--mist); font-size: .95rem; }
+.live-card .btn { margin-top: 8px; }
+.live-banner { display: flex; align-items: center; gap: 14px; padding: 16px 18px; border-radius: 20px; border: 1px solid rgba(255, 143, 168, .45); background: linear-gradient(120deg, rgba(155, 35, 72, .6), rgba(59, 30, 78, .6)); }
+.live-banner .hrt { font-size: 1.6rem; color: var(--rose); flex-shrink: 0; animation: beat 1.4s infinite; }
+.live-banner.pulse { animation: glow 1.8s ease-in-out infinite; }
+@keyframes glow { 50% { box-shadow: 0 0 0 6px rgba(255, 143, 168, .15), 0 0 40px rgba(255, 143, 168, .35); } }
+.live-hero { display: flex; flex-direction: column; gap: 8px; }
+.acts { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.acts li { display: flex; gap: 14px; align-items: center; }
+.act-n { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-family: var(--serif); color: var(--gold); border: 1px solid var(--line); flex-shrink: 0; }
+.acts b { font-family: var(--serif); font-weight: 400; font-size: 1.15rem; }
+.live-score { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 10px 14px; border-radius: 999px; border: 1px solid var(--line); background: rgba(35, 18, 42, .7); font-size: .9rem; position: sticky; top: 8px; z-index: 5; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.live-score b { font-family: var(--serif); font-size: 1.3rem; font-weight: 400; }
+.ls-mid { color: var(--mist); font-size: .78rem; }
+.live-type { margin-top: 6px; }
+.act-intro { display: flex; flex-direction: column; gap: 12px; padding: 30px 4px; animation: rise .5s var(--ease) both; }
+.act-big { font-family: var(--serif); font-style: italic; color: var(--rose); font-size: 1.3rem; }
+.act-score { font-size: 1rem; }
+.timer { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.timer span { display: block; height: 100%; background: linear-gradient(90deg, var(--rose), var(--gold)); transform-origin: left; animation-name: shrink; animation-timing-function: linear; animation-fill-mode: forwards; }
+@keyframes shrink { from { transform: scaleX(1); } to { transform: scaleX(0); background: #ff5a6e; } }
+.live-opts .opt { font-size: 1.1rem; padding: 18px 20px; }
+.live-opts.bet .opt { border-style: dashed; }
+.live-wait { padding-top: 10px; }
+.think { display: flex; align-items: center; gap: 12px; }
+.dots-t { display: flex; gap: 5px; }
+.dots-t i { width: 8px; height: 8px; border-radius: 50%; background: var(--gold); animation: beat 1.2s infinite; }
+.dots-t i:nth-child(2) { animation-delay: .2s; } .dots-t i:nth-child(3) { animation-delay: .4s; }
+.bet-line { font-size: .78rem; text-align: center; }
+.bet-line.ok { color: #6fe3a6; } .bet-line.ko { color: var(--mist); }
+.rcard .nm { text-align: center; line-height: 1.2; }
+.debate { display: flex; flex-direction: column; gap: 12px; padding: 18px; border-radius: 22px; border: 1px solid rgba(255, 143, 168, .35); background: rgba(155, 35, 72, .18); }
+.debate-t { font-family: var(--serif); font-style: italic; font-size: 1.5rem; text-align: center; color: var(--rose); }
+.debate-clock { width: 110px; height: 110px; margin: 0 auto; border-radius: 50%; display: grid; place-items: center; background: conic-gradient(var(--rose) var(--p, 100%), var(--line) 0); position: relative; }
+.debate-clock::before { content: ''; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 0deg, transparent 0, transparent 0); }
+.debate-clock span { width: 88px; height: 88px; border-radius: 50%; background: var(--night); display: grid; place-items: center; font-family: var(--serif); font-size: 2.6rem; }
+.vote-row { display: flex; flex-direction: column; gap: 8px; }
+.btn.vote { color: var(--c); border-color: var(--c); }
+.reacts { display: flex; justify-content: center; gap: 6px; margin-top: 4px; }
+.react { width: 48px; height: 48px; border-radius: 50%; border: 1px solid var(--line); background: rgba(35, 18, 42, .6); font-size: 1.4rem; transition: transform .15s; }
+.react:active { transform: scale(1.25); }
+.fly-react { position: fixed; bottom: 120px; z-index: 90; font-size: 2.8rem; pointer-events: none; animation: flyup 2.2s cubic-bezier(.2, .7, .3, 1) forwards; }
+@keyframes flyup { 0% { transform: translateY(0) scale(.4); opacity: 0; } 15% { opacity: 1; transform: translateY(-40px) scale(1.15); } 100% { transform: translateY(-60vh) scale(1) rotate(12deg); opacity: 0; } }
+.live-end .duo-score { width: 100%; }
+.gage-card { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; padding: 24px 18px; border-radius: 24px; background: var(--paper); color: var(--ink); transform: rotate(-1.5deg); box-shadow: 0 20px 40px -16px rgba(0, 0, 0, .8); }
+.gage-card .kicker { color: #9b2348; }
+.gage { font-family: var(--hand); font-size: 2rem; line-height: 1.1; }
+.talk { text-align: center; font-family: var(--serif); font-style: italic; color: var(--gold); font-size: 1.1rem; padding: 10px 14px; border: 1px dashed var(--line); border-radius: 16px; }
