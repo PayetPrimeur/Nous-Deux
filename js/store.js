@@ -210,6 +210,8 @@ export function message(e) {
     'auth/too-many-requests': 'Trop d’essais. Réessaie dans quelques minutes.',
     'auth/network-request-failed': 'Pas de connexion internet.',
     'permission-denied': 'Accès refusé : ce couple a déjà ses deux membres.',
+    'auth/configuration-not-found': 'La connexion par e-mail n’est pas encore activée dans Firebase (Authentication > Sign-in method).',
+    'auth/operation-not-allowed': 'La connexion par e-mail n’est pas activée dans Firebase (Authentication > Sign-in method).',
     'auth/requires-recent-login': 'Par sécurité, reconnecte-toi puis réessaie.',
     'auth/missing-password': 'Entre ton mot de passe.',
   };
