@@ -319,7 +319,10 @@ function blockedView() {
     <main class="view login enter">
       <div class="login-hero"><div class="beat">${heart()}</div><h1>Oups</h1></div>
       <p class="lead">${esc(auth.error || 'Ce compte ne fait pas partie de ce couple.')}</p>
-      <button class="btn line" data-action="logout">Me déconnecter</button>
+      <div class="stack">
+        <button class="btn primary" data-action="retry">Réessayer</button>
+        <button class="btn line" data-action="logout">Me déconnecter</button>
+      </div>
     </main>`;
 }
 
@@ -830,6 +833,7 @@ const actions = {
     }
   },
   'share-code'() { shareCode(); },
+  retry() { location.reload(); },
   ...nousActions,
   ...souvenirsActions,
   'delete-ask'() { confirmDelete = true; render(); },
