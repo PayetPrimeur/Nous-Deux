@@ -4,19 +4,23 @@
 // et un gage pour le perdant à la fin.
 import { WYR, WHO, WHEEL_PRESETS } from './data.js';
 import { DAILY_CHOICE } from './questions/daily-choice.js';
-import { POUR_CONTRE, SITUATIONS, CONNAITRE } from './questions/live.js';
+import { POUR_CONTRE, SITUATIONS, CONNAITRE, CLASSEMENTS, TIERLISTS } from './questions/live.js';
 
 let h;
 export function initLiveViews(helpers) { h = helpers; }
 
 export const ACTS = [
-  { name: 'L’échauffement', desc: 'Des petits choix pour se mettre en jambes. Réponds, puis devine ce que l’autre a répondu.', types: ['wyr', 'choice', 'wyr'] },
+  { name: 'L’échauffement', desc: 'Des petits choix pour se mettre en jambes. Réponds, puis devine ce que l’autre a répondu.', types: ['wyr', 'rank', 'choice'] },
   { name: 'Mieux se connaître', desc: 'Des questions plus profondes. Prenez le temps d’en parler après chaque réponse.', types: ['deep', 'deep', 'deep'] },
   { name: 'Qui de nous deux ?', desc: 'Désignez-vous l’un l’autre… et pariez sur le choix de l’autre.', types: ['who', 'who', 'who'] },
-  { name: 'Le grand débat', desc: 'Prenez position. En cas de désaccord : 30 secondes pour convaincre, puis on vote.', types: ['pour', 'situation', 'pour'] },
+  { name: 'Le grand débat', desc: 'L’app vous impose un camp, même si vous n’êtes pas d’accord. Et une tier list pour régler vos comptes, de S à F.', types: ['avocat', 'tier', 'avocat'] },
   { name: 'La finale', desc: 'Une dernière question sur vous. Tous les points comptent double !', types: ['deep'], double: true },
 ];
-const TYPE_LABEL = { wyr: 'Tu préfères', choice: 'Devine ma réponse', deep: 'Mieux se connaître', who: 'Qui de nous deux', pour: 'Pour ou contre ?', situation: 'Qui a raison ?' };
+const TYPE_LABEL = { wyr: 'Tu préfères', choice: 'Devine ma réponse', deep: 'Mieux se connaître', who: 'Qui de nous deux', pour: 'Pour ou contre ?', situation: 'Qui a raison ?', avocat: 'L’avocat du diable', rank: 'Le classement', tier: 'La tier list' };
+const TIERS = ['S', 'A', 'B', 'C', 'D', 'E', 'F'];
+const TIER_TIME = 90;
+const ARG_TIME = 60;
+const BET_TYPES = ['wyr', 'choice', 'deep', 'who', 'pour', 'situation'];
 const ANSWER_TIME = 30;  // secondes, pour mettre un peu de pression
 const DEBATE_TIME = 30;
 const REACTIONS = ['😂', '🙄', '😍', '🔥', '😱', '🤔'];
@@ -30,7 +34,7 @@ const pick = (arr, used) => {
 };
 
 function buildRounds() {
-  const used = { wyr: new Set(), choice: new Set(), deep: new Set(), who: new Set(), pour: new Set(), situation: new Set() };
+  const used = { wyr: new Set(), choice: new Set(), deep: new Set(), who: new Set(), pour: new Set(), situation: new Set(), avocat: new Set(), rank: new Set(), tier: new Set() };
   // on évite les questions des soirées précédentes
   (h.getState().liveUsed || []).forEach((k) => { const [t, i] = k.split(':'); used[t]?.add(Number(i)); });
   const rounds = [];
@@ -38,6 +42,15 @@ function buildRounds() {
     let r;
     if (type === 'wyr') { const i = pick(WYR, used.wyr); r = { q: 'Tu préfères…', o: WYR[i], k: `wyr:${i}` }; }
     if (type === 'choice') { const i = pick(DAILY_CHOICE, used.choice); r = { q: DAILY_CHOICE[i].q, o: DAILY_CHOICE[i].o, k: `choice:${i}` }; }
+    if (type === 'avocat') {
+      // une affirmation (pour/contre) ou une situation (deux camps) ; chacun reçoit le camp opposé
+      const all = [...POUR_CONTRE.map((q) => ({ q, sides: ['Pour', 'Contre'] })), ...SITUATIONS.map((x) => ({ q: x.q, sides: [x.a, x.b] }))];
+      const i = pick(all, used.avocat);
+      const first = Math.random() < .5 ? 0 : 1;
+      r = { q: all[i].q, o: all[i].sides, roles: { p1: first, p2: 1 - first }, k: `avocat:${i}` };
+    }
+    if (type === 'tier') { const i = pick(TIERLISTS, used.tier); r = { q: TIERLISTS[i].q, o: TIERLISTS[i].o, k: `tier:${i}` }; }
+    if (type === 'rank') { const i = pick(CLASSEMENTS, used.rank); r = { q: CLASSEMENTS[i].q, o: CLASSEMENTS[i].o, k: `rank:${i}` }; }
     if (type === 'deep') { const i = pick(CONNAITRE, used.deep); r = { q: CONNAITRE[i].q, o: CONNAITRE[i].o, k: `deep:${i}` }; }
     if (type === 'who') { const i = pick(WHO, used.who); r = { q: `Qui de nous deux ${WHO[i]}`, o: null, k: `who:${i}` }; }
     if (type === 'pour') { const i = pick(POUR_CONTRE, used.pour); r = { q: POUR_CONTRE[i], o: ['Pour', 'Contre'], k: `pour:${i}` }; }
@@ -49,7 +62,22 @@ function buildRounds() {
 
 const opts = (r) => (r.type === 'who' ? [h.name('p1'), h.name('p2')] : r.o);
 const ansOf = (L, i, p) => L.ans?.[i]?.[p] || {};
-const complete = (a) => Number.isInteger(a.s) && Number.isInteger(a.b);
+const complete = (a, r) => {
+  if (r?.type === 'avocat') return typeof a.arg === 'string' && a.arg.length > 0;
+  if (r?.type === 'rank') return Array.isArray(a.r) && a.r.length === r.o.length;
+  if (r?.type === 'tier') return Array.isArray(a.t) && a.t.length === r.o.length && a.t.every(Number.isInteger);
+  return Number.isInteger(a.s) && Number.isInteger(a.b);
+};
+// Écart de classement : points pour chaque élément à la même place, et l'élément qui vous sépare le plus
+function rankCompare(r, a, b) {
+  const posA = {}, posB = {};
+  a.r.forEach((x, k) => { posA[x] = k; });
+  b.r.forEach((x, k) => { posB[x] = k; });
+  const sameSpots = r.o.filter((_, x) => posA[x] === posB[x]).length;
+  let gap = null;
+  r.o.forEach((_, x) => { const d = Math.abs(posA[x] - posB[x]); if (d >= 2 && (!gap || d > gap.d)) gap = { x, d }; });
+  return { sameSpots, gap, posA, posB };
+}
 
 // Points d'une manche
 function roundPoints(L, i) {
@@ -58,12 +86,32 @@ function roundPoints(L, i) {
   const b = ansOf(L, i, 'p2');
   const pts = { p1: 0, p2: 0 };
   const why = [];
-  if (!complete(a) || !complete(b)) return { pts, why };
+  if (!complete(a, r) || !complete(b, r)) return { pts, why };
+  const v0 = L.votes?.[i] || {};
+  if (r.type === 'avocat') {
+    // chacun donne 0 à 3 cœurs à l'argument de l'autre
+    if (Number.isInteger(v0.p1)) pts.p2 += v0.p1 * r.x;
+    if (Number.isInteger(v0.p2)) pts.p1 += v0.p2 * r.x;
+    return { pts, why };
+  }
+  if (r.type === 'tier') {
+    // +1 chacun par élément placé dans le même tier
+    const sameT = a.t.filter((x, k) => x === b.t[k]).length;
+    pts.p1 += sameT * r.x; pts.p2 += sameT * r.x;
+    if (sameT === r.o.length) why.push(['both', 'same']);
+    return { pts, why };
+  }
+  if (r.type === 'rank') {
+    const { sameSpots } = rankCompare(r, a, b);
+    pts.p1 += sameSpots * r.x; pts.p2 += sameSpots * r.x;
+    if (sameSpots === r.o.length) why.push(['both', 'same']);
+    return { pts, why };
+  }
   if (a.b === b.s) { pts.p1 += r.x; why.push(['p1', 'bet']); }
   if (b.b === a.s) { pts.p2 += r.x; why.push(['p2', 'bet']); }
   if (a.s === b.s) { pts.p1 += r.x; pts.p2 += r.x; why.push(['both', 'same']); }
   const v = L.votes?.[i] || {};
-  ['p1', 'p2'].forEach((p) => { if (v[p]) pts[v[p]] += r.x; });
+  ['p1', 'p2'].forEach((p) => { if (typeof v[p] === 'string') pts[v[p]] += r.x; });
   return { pts, why };
 }
 function totals(L, upto = L.rounds.length) {
@@ -73,7 +121,10 @@ function totals(L, upto = L.rounds.length) {
     t.p1 += pts.p1; t.p2 += pts.p2;
     why.forEach(([p, w]) => { if (w === 'bet') t.bets[p]++; if (w === 'same') t.same++; });
     const v = L.votes?.[i] || {};
-    ['p1', 'p2'].forEach((p) => { if (v[p]) t.debates[v[p]]++; });
+    if (L.rounds[i].type === 'avocat') {
+      if (Number.isInteger(v.p1)) t.debates.p2 += v.p1;
+      if (Number.isInteger(v.p2)) t.debates.p1 += v.p2;
+    } else ['p1', 'p2'].forEach((p) => { if (typeof v[p] === 'string') t.debates[v[p]]++; });
   }
   return t;
 }
@@ -162,7 +213,12 @@ function roundScreen(L) {
   const O = opts(r);
   let body = '';
 
-  if (L.phase === 'answer') {
+  const special = ['avocat', 'rank', 'tier'].includes(r.type);
+  if (L.phase === 'answer' && special) {
+    body = specialAnswer(L, r, i, mine, theirs);
+  } else if (L.phase !== 'answer' && special) {
+    body = specialReveal(L, r, i);
+  } else if (L.phase === 'answer') {
     const elapsed = Math.max(0, (Date.now() - (L.roundAt || Date.now())) / 1000);
     const timer = `<div class="timer"><span style="animation-duration:${ANSWER_TIME}s;animation-delay:-${Math.min(elapsed, ANSWER_TIME)}s"></span></div>`;
     if (!Number.isInteger(mine.s)) {
@@ -232,6 +288,110 @@ function roundScreen(L) {
     <p class="foot"><button class="link" data-action="live-quit">Arrêter la soirée</button></p>`, { cls: 'play' });
 }
 
+// ---------- L'avocat du diable et le classement ----------
+let rankDraft = { key: '', arr: [] };
+let tierDraft = { key: '', t: [] };
+function waitingFor(o, text) {
+  const { esc, name, avatar } = h;
+  return `<div class="waiting live-wait">
+    <div class="think">${avatar(o, 'lg')}<span class="dots-t"><i></i><i></i><i></i></span></div>
+    <p><b>${esc(name(o))}</b> ${text}</p>
+    ${h.store.MODE === 'local' ? `<button class="btn line" data-action="switch-to" data-p="${o}">Passer le téléphone à ${esc(name(o))}</button>` : ''}
+  </div>`;
+}
+function specialAnswer(L, r, i, mine, theirs) {
+  const { esc, name, color, me, other } = h;
+  const o = other(me());
+  const elapsed = Math.max(0, (Date.now() - (L.roundAt || Date.now())) / 1000);
+  const total = r.type === 'avocat' ? ARG_TIME : r.type === 'tier' ? TIER_TIME : ANSWER_TIME;
+  const timer = `<div class="timer"><span style="animation-duration:${total}s;animation-delay:-${Math.min(elapsed, total)}s"></span></div>`;
+  if (complete(mine, r)) return waitingFor(o, complete(theirs, r) ? 'a fini' : r.type === 'avocat' ? 'prépare sa plaidoirie…' : r.type === 'tier' ? 'remplit sa tier list…' : 'fait son classement…');
+  if (r.type === 'tier') {
+    if (tierDraft.key !== `${L.id}-${i}-${me()}`) tierDraft = { key: `${L.id}-${i}-${me()}`, t: r.o.map(() => null) };
+    const left = tierDraft.t.filter((x) => x === null).length;
+    return `${timer}
+      <p class="kicker">Place chaque élément, de S (le top absolu) à F (jamais de la vie)</p>
+      <ul class="tier-form">${r.o.map((x, k) => `
+        <li><span class="tf-item">${esc(x)}</span>
+          <span class="tf-tiers" role="radiogroup" aria-label="${esc(x)}">${TIERS.map((T, ti) => `<button class="tchip t${T} ${tierDraft.t[k] === ti ? 'on' : ''}" role="radio" aria-checked="${tierDraft.t[k] === ti}" data-action="live-tier" data-k="${k}" data-t="${ti}">${T}</button>`).join('')}</span>
+        </li>`).join('')}</ul>
+      <button class="btn primary" data-action="live-tier-ok" data-i="${i}" ${left ? 'disabled' : ''}>${left ? `Encore ${left} à placer` : 'Valider ma tier list'}</button>`;
+  }
+  if (r.type === 'avocat') {
+    const myside = r.o[r.roles[me()]];
+    const theirside = r.o[r.roles[o]];
+    return `${timer}
+      <div class="roles">
+        <div class="role mine" style="--c:${color(me())}"><span class="hint">Tu dois défendre</span><b>${esc(myside)}</b></div>
+        <div class="role" style="--c:${color(o)}"><span class="hint">${esc(name(o))} défend</span><b>${esc(theirside)}</b></div>
+      </div>
+      <p class="hint">Même si tu penses le contraire ! Écris ton meilleur argument, sois drôle ou de mauvaise foi.</p>
+      <form class="write" data-action="live-arg" data-i="${i}">
+        <textarea name="arg" rows="3" maxlength="160" required placeholder="Mon argument imparable…"></textarea>
+        <button class="btn primary" type="submit">Plaider</button>
+      </form>`;
+  }
+  // classement
+  if (rankDraft.key !== `${L.id}-${i}`) rankDraft = { key: `${L.id}-${i}`, arr: [] };
+  const arr = rankDraft.arr;
+  return `${timer}
+    <p class="kicker">Touche les éléments dans l’ordre, du plus au moins important pour toi</p>
+    <div class="options rank-opts">${r.o.map((x, k) => {
+      const pos = arr.indexOf(k);
+      return `<button class="opt rank ${pos >= 0 ? 'chosen' : ''}" data-action="live-rank" data-i="${i}" data-k="${k}"><span class="rk">${pos >= 0 ? pos + 1 : ''}</span>${esc(x)}</button>`;
+    }).join('')}</div>
+    ${arr.length ? '<button class="link" data-action="live-rank-reset">Recommencer</button>' : ''}
+    <button class="btn primary" data-action="live-rank-ok" data-i="${i}" ${arr.length === r.o.length ? '' : 'disabled'}>Valider mon classement</button>`;
+}
+function specialReveal(L, r, i) {
+  const { esc, name, color, heart } = h;
+  const a = ansOf(L, i, 'p1');
+  const b = ansOf(L, i, 'p2');
+  const { pts } = roundPoints(L, i);
+  const next = `<button class="btn primary" data-action="live-next" data-i="${i}">${i + 1 < L.rounds.length ? 'Manche suivante' : 'Voir le résultat'}</button>`;
+  if (r.type === 'avocat') {
+    const v = L.votes?.[i] || {};
+    const plea = (p, x) => `<article class="plea" style="--c:${color(p)}"><span class="hint">${esc(name(p))} défend <b>${esc(r.o[r.roles[p]])}</b></span><p>« ${esc(x.arg)} »</p></article>`;
+    const rate = (voter) => {
+      const target = h.other(voter);
+      if (Number.isInteger(v[voter])) return `<p class="hint center">${esc(name(voter))} donne ${v[voter]} ${heart('mini')} à ${esc(name(target))}</p>`;
+      return `<div class="rate"><span class="hint">${h.store.MODE === 'local' ? `${esc(name(voter))}, note` : 'Note'} l’argument de ${esc(name(target))} :</span>
+        <div class="rate-btns">${[0, 1, 2, 3].map((n) => `<button class="rate-b" data-action="live-rate" data-i="${i}" data-p="${voter}" data-n="${n}">${n ? heart().repeat(n) : 'Bof'}</button>`).join('')}</div></div>`;
+    };
+    const done = Number.isInteger(v.p1) && Number.isInteger(v.p2);
+    return `<div class="pleas">${plea('p1', a)}${plea('p2', b)}</div>
+      <div class="debate">
+        ${h.store.MODE === 'local' ? rate('p1') + rate('p2') : rate(h.me()) + (Number.isInteger(v[h.other(h.me())]) ? `<p class="hint center">${esc(name(h.other(h.me())))} t’a donné ${v[h.other(h.me())]} ${heart('mini')}</p>` : `<p class="hint center">${esc(name(h.other(h.me())))} note ton argument…</p>`)}
+        ${done ? `<p class="verdict center">${pts.p1 === pts.p2 ? 'Égalité au tribunal !' : `${esc(name(pts.p1 > pts.p2 ? 'p1' : 'p2'))} remporte la plaidoirie !`}</p>` : ''}
+      </div>
+      ${done ? next : ''}`;
+  }
+  if (r.type === 'tier') {
+    // tableau commun : chaque tier montre les éléments de chacun, avec leurs initiales
+    const ini = (p) => esc(name(p).charAt(0).toUpperCase());
+    const rows = TIERS.map((T, ti) => {
+      const items = r.o.map((x, k) => ({ x, k, p1: a.t[k] === ti, p2: b.t[k] === ti })).filter((e) => e.p1 || e.p2);
+      return `<div class="trow"><span class="tlabel t${T}">${T}</span><span class="titems">${items.map((e) => `<span class="titem ${e.p1 && e.p2 ? 'both' : ''}">${esc(e.x)} <i style="color:${e.p1 && e.p2 ? 'var(--rose)' : color(e.p1 ? 'p1' : 'p2')}">${e.p1 && e.p2 ? heart('mini') : e.p1 ? ini('p1') : ini('p2')}</i></span>`).join('')}</span></div>`;
+    }).join('');
+    const sameT = a.t.filter((x, k) => x === b.t[k]).length;
+    const gaps = r.o.map((x, k) => ({ x, k, d: Math.abs(a.t[k] - b.t[k]) })).filter((g) => g.d >= 3).sort((m, n) => n.d - m.d).slice(0, 2);
+    return `<div class="tboard">${rows}</div>
+      <p class="hint center">${heart('mini')} = même tier pour vous deux. Sinon, l’initiale montre qui l’a placé là.</p>
+      <p class="verdict center">${sameT} élément${sameT > 1 ? 's' : ''} au même tier sur ${r.o.length}</p>
+      ${gaps.length ? `<p class="talk">${gaps.map((g) => `« ${esc(g.x)} » : ${TIERS[a.t[g.k]]} pour ${esc(name('p1'))}, ${TIERS[b.t[g.k]]} pour ${esc(name('p2'))}`).join('<br>')}<br>Il va falloir s’expliquer !</p>` : ''}
+      <p class="hint center">Cette manche : +${pts.p1} chacun</p>
+      ${next}`;
+  }
+  // classement
+  const { sameSpots, gap, posA, posB } = rankCompare(r, a, b);
+  const col = (p, x) => `<ol class="rank-col" style="--c:${color(p)}"><li class="rc-h">${esc(name(p))}</li>${x.r.map((k, pos) => `<li class="${posA[k] === posB[k] ? 'same' : ''}"><span class="rk">${pos + 1}</span>${esc(r.o[k])}</li>`).join('')}</ol>`;
+  return `<div class="ranks">${col('p1', a)}${col('p2', b)}</div>
+    <p class="verdict center">${sameSpots === r.o.length ? `${heart()} Classement identique !` : `${sameSpots} élément${sameSpots > 1 ? 's' : ''} à la même place`}</p>
+    ${gap ? `<p class="talk">Le plus gros écart : « ${esc(r.o[gap.x])} », ${posA[gap.x] + 1}<sup>e</sup> pour ${esc(name('p1'))} et ${posB[gap.x] + 1}<sup>e</sup> pour ${esc(name('p2'))}. Expliquez-vous !</p>` : ''}
+    <p class="hint center">Cette manche : +${pts.p1} chacun</p>
+    ${next}`;
+}
+
 function doneScreen(L) {
   const { esc, name, color, heart, avatar } = h;
   const t = totals(L);
@@ -249,7 +409,7 @@ function doneScreen(L) {
       <li><span class="f-n">${t.bets.p1}</span><span>paris réussis pour ${esc(name('p1'))}</span></li>
       <li><span class="f-n">${t.bets.p2}</span><span>paris réussis pour ${esc(name('p2'))}</span></li>
       <li><span class="f-n">${t.same}</span><span>fois où vous avez répondu pareil</span></li>
-      <li><span class="f-n">${t.debates.p1}–${t.debates.p2}</span><span>votes gagnés en débat</span></li>
+      <li><span class="f-n">${t.debates.p1}–${t.debates.p2}</span><span>cœurs et votes gagnés en débat (${esc(name('p1'))}–${esc(name('p2'))})</span></li>
     </ul>
     ${L.gage ? `<div class="gage-card">
       <p class="kicker">${lose ? `Le gage de ${esc(name(lose))}` : 'Le gage, pour vous deux'}</p>
@@ -318,6 +478,44 @@ export const liveActions = {
       L.roundAt = Date.now();
     });
   },
+  'live-arg'(form) {
+    const i = Number(form.dataset.i);
+    const arg = (new FormData(form).get('arg') || '').trim();
+    if (!arg) return;
+    h.burst(window.innerWidth / 2, 300, 12);
+    h.store.setField(['live', 'ans', String(i), h.me(), 'arg'], arg);
+  },
+  'live-rank'(el) {
+    const k = Number(el.dataset.k);
+    const at = rankDraft.arr.indexOf(k);
+    if (at >= 0) rankDraft.arr = rankDraft.arr.slice(0, at);
+    else rankDraft.arr.push(k);
+    h.render();
+  },
+  'live-rank-reset'() { rankDraft.arr = []; h.render(); },
+  'live-tier'(el) {
+    tierDraft.t[Number(el.dataset.k)] = Number(el.dataset.t);
+    h.render();
+  },
+  'live-tier-ok'(el) {
+    const i = Number(el.dataset.i);
+    if (tierDraft.t.some((x) => x === null)) return;
+    const t = tierDraft.t.slice();
+    h.burst(h.tap.x, h.tap.y, 14);
+    h.store.setField(['live', 'ans', String(i), h.me(), 't'], t);
+  },
+  'live-rank-ok'(el) {
+    const i = Number(el.dataset.i);
+    const arr = rankDraft.arr.slice();
+    rankDraft.arr = [];
+    h.burst(h.tap.x, h.tap.y, 12);
+    h.store.setField(['live', 'ans', String(i), h.me(), 'r'], arr);
+  },
+  'live-rate'(el) {
+    const i = Number(el.dataset.i);
+    h.burst(h.tap.x, h.tap.y, 10 + Number(el.dataset.n) * 6);
+    h.store.setField(['live', 'votes', String(i), el.dataset.p], Number(el.dataset.n));
+  },
   'live-react'(el) {
     const e = el.dataset.e;
     flyReaction(e, true);
@@ -349,7 +547,8 @@ export function liveTick() {
     if (Date.now() - rx.at < 8000) for (let k = 0; k < 5; k++) setTimeout(() => flyReaction(rx.e, false), k * 120);
   }
   // les deux ont répondu et parié : on révèle
-  if (L.status === 'playing' && L.phase === 'answer' && complete(ansOf(L, L.i, 'p1')) && complete(ansOf(L, L.i, 'p2'))) {
+  const cur = L.rounds?.[L.i];
+  if (L.status === 'playing' && L.phase === 'answer' && complete(ansOf(L, L.i, 'p1'), cur) && complete(ansOf(L, L.i, 'p2'), cur)) {
     const i = L.i;
     mut((x) => { if (x.i === i && x.phase === 'answer') x.phase = 'reveal'; });
   }
