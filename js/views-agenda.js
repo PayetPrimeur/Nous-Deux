@@ -19,7 +19,18 @@ const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const dayTitle = (d) => cap(d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }));
 const KIND_LABEL = { days: 'Jalon', anniv: 'Anniversaire de couple', birthday: 'Anniversaire', fete: 'Fête' };
 
-export function agendaView() {
+export function agendaView(param = '') {
+  // #agenda-AAAA-MM-JJ ouvre directement ce jour-là, #agenda-todo les listes, #agenda-new le formulaire
+  if (param) {
+    history.replaceState(null, '', '#agenda');
+    if (/^\d{4}-\d{2}-\d{2}$/.test(param)) {
+      tab = 'cal';
+      selected = param;
+      const d = parseDay(param);
+      month = new Date(d.getFullYear(), d.getMonth(), 1);
+    } else if (param === 'todo') tab = 'todo';
+    else if (param === 'new') { tab = 'cal'; editing = 'new'; newDate = ''; }
+  }
   h.shell(`
     <h1 class="title">Agenda</h1>
     <div class="seg" role="tablist">
@@ -27,7 +38,7 @@ export function agendaView() {
       <button role="tab" aria-selected="${tab === 'todo'}" data-action="ag-tab" data-v="todo">À faire</button>
     </div>
     ${tab === 'cal' ? calendarBlock() : todoBlock()}
-  `, { back: false });
+  `);
 }
 
 // ---------- Calendrier ----------
@@ -263,6 +274,39 @@ export const agendaActions = {
   'td-del'(el) { const id = el.dataset.id; h.update((s) => { const l = (s.todos || []).find((x) => x.id === listId); if (l) l.items = l.items.filter((i) => i.id !== id); }); },
   'td-clear'() { h.update((s) => { const l = (s.todos || []).find((x) => x.id === listId); if (l) l.items = l.items.filter((i) => !i.done); }); },
 };
+
+// Bloc agenda de l'accueil : la semaine qui vient, les prochaines dates et les choses à faire
+export function homeAgenda() {
+  const { esc, heart } = h;
+  const t = today0();
+  const end = new Date(t); end.setDate(end.getDate() + 6);
+  const week = datesBetween(t, end);
+  const byDay = {};
+  week.forEach((m) => { (byDay[key(m.date)] ||= []).push(m); });
+  const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(t); d.setDate(d.getDate() + i); return d; });
+  const far = new Date(t); far.setDate(far.getDate() + 365);
+  const next = datesBetween(t, far).slice(0, 3);
+  const lists = h.getState().todos || [];
+  const todoCount = lists.flatMap((l) => (l.items || []).filter((i) => !i.done && (!i.who || i.who === h.me()))).length;
+  const when = (d) => { const n = daysBetween(t, d); return n === 0 ? 'Aujourd’hui' : n === 1 ? 'Demain' : cap(d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })); };
+  return `
+    <section class="home-ag">
+      <div class="ha-head"><h2 class="sub">Agenda</h2><a class="link" href="#agenda">Tout voir</a></div>
+      <div class="week">${days.map((d, i) => {
+        const items = byDay[key(d)] || [];
+        return `<a class="wd ${i === 0 ? 'today' : ''} ${items.length ? 'has' : ''}" href="#agenda-${key(d)}" aria-label="${dayTitle(d)}${items.length ? `, ${items.length} date${items.length > 1 ? 's' : ''}` : ''}">
+          <span class="wd-l">${d.toLocaleDateString('fr-FR', { weekday: 'short' }).replace('.', '')}</span>
+          <span class="wd-n">${d.getDate()}</span>
+          <i class="dots">${items.slice(0, 3).map((m) => `<b class="${m.auto ? 'a' : 'e'}"></b>`).join('')}</i>
+        </a>`;
+      }).join('')}</div>
+      ${next.length ? `<ul class="ha-next">${next.map((m) => `<li><span class="ha-when">${esc(when(m.date))}${m.time ? `, ${esc(m.time)}` : ''}</span><span class="ha-label">${m.auto ? heart('mini') + ' ' : ''}${esc(m.label)}</span></li>`).join('')}</ul>` : '<p class="empty">Rien de prévu. Une sortie, un dîner, un voyage ?</p>'}
+      <div class="ha-actions">
+        <a class="btn line" href="#agenda-new">Ajouter une date</a>
+        <a class="btn line" href="#agenda-todo">${todoCount ? `À faire (${todoCount})` : 'Listes à faire'}</a>
+      </div>
+    </section>`;
+}
 
 // Pour l'onglet Aujourd'hui
 export function todayAgenda() {

@@ -135,23 +135,14 @@ export function todayView() {
     </section>
 
     ${todayMs.filter((m) => m.auto).map((m) => `<div class="celebrate">${heart()} <span>Aujourd’hui : <b>${esc(m.label)}</b></span></div>`).join('')}
-    ${(() => {
-      const ag = h.todayAgenda();
-      const evs = ag.items.filter((m) => !m.auto);
-      if (!evs.length && !ag.todoCount) return '';
-      return `<a href="#agenda" class="ag-today">
-        <span class="kicker">Aujourd’hui dans l’agenda</span>
-        ${evs.map((m) => `<span class="ag-line">${m.time ? `<b>${esc(m.time)}</b> ` : ''}${esc(m.label)}</span>`).join('')}
-        ${ag.todoCount ? `<span class="ag-line muted-line">${ag.todoCount} chose${ag.todoCount > 1 ? 's' : ''} à faire pour toi ou pour vous deux</span>` : ''}
-      </a>`;
-    })()}
-
     <a href="#daily" class="letter ${letterState}">
       <span class="seal">${heart()}</span>
       <span class="l-kicker">La question du jour</span>
       <span class="l-q">${esc(q)}</span>
       <span class="l-note">${letterNote}</span>
     </a>
+
+    ${h.homeAgenda()}
 
     ${store().MODE !== 'local' ? (() => {
       const on = store().isOnline(o);
@@ -179,7 +170,6 @@ export function todayView() {
         : '<p class="empty">Rien en attente. <a class="link" href="#jouer">Lancer un jeu</a></p>'}
     </section>
 
-    ${nextMs ? `<a href="#nous" class="next-ms"><span class="n-in">${inDays(nextMs.in)}</span><span>${esc(nextMs.label)}</span></a>` : ''}
     ${store().MODE === 'local' ? `<p class="holder">C’est ${esc(name(me()))} qui tient le téléphone. <button class="link" data-action="switch">Passer à ${esc(name(o))}</button></p>` : ''}
   `, { back: false, cls: 'home' });
   if (todayMs.length) setTimeout(() => h.burstOn('.celebrate', 24), 400);

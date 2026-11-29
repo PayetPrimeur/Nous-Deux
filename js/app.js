@@ -2,7 +2,7 @@ import * as store from './store.js';
 import { DAILY, WYR, KNOW, WHO, WHEEL_PRESETS } from './data.js';
 import { DAILY_CHOICE } from './questions/daily-choice.js';
 import { startSky } from './sky.js';
-import { initAgendaViews, agendaView, agendaActions, todayAgenda } from './views-agenda.js';
+import { initAgendaViews, agendaView, agendaActions, todayAgenda, homeAgenda } from './views-agenda.js';
 import { initCoupleViews, todayView, playView, nousView, souvenirsView, privacyView, nousActions, souvenirsActions } from './views-couple.js';
 
 const { getState, update, subscribe, auth } = store;
@@ -174,21 +174,21 @@ const TAB_ICONS = {
   agenda: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M12 13.2c-.9-1.1-2.7-.6-2.7.8 0 1.3 2.7 2.8 2.7 2.8s2.7-1.5 2.7-2.8c0-1.4-1.8-1.9-2.7-.8z" fill="currentColor" stroke="none"/>',
   souvenirs: '<path d="M8 3h8M9 3v3.2C6.8 7.3 6 9.2 6 11v7a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-7c0-1.8-.8-3.7-3-4.8V3"/><path d="M9.5 14.5h5"/>',
 };
-const TABS = [['today', '', 'Aujourd’hui'], ['play', 'jouer', 'Jouer'], ['agenda', 'agenda', 'Agenda'], ['nous', 'nous', 'Nous'], ['souvenirs', 'souvenirs', 'Souvenirs']];
+const TABS = [['today', '', 'Accueil'], ['play', 'jouer', 'Jouer'], ['nous', 'nous', 'Nous'], ['souvenirs', 'souvenirs', 'Souvenirs']];
 const GAME_ROUTES = ['wyr', 'know', 'who', 'wheel', 'scores'];
 function routeParts() {
   const hash = location.hash.replace(/^#/, '');
   return { route: hash.split('-')[0], id: hash.split('-').slice(1).join('-') };
 }
 function activeTab(route) {
-  if (route === '' || route === 'daily') return 'today';
+  if (route === '' || route === 'daily' || route === 'agenda') return 'today';
   if (route === 'jouer' || GAME_ROUTES.includes(route)) return 'play';
   if (route === 'nous') return 'nous';
-  if (route === 'agenda') return 'agenda';
   if (route === 'souvenirs') return 'souvenirs';
   return null;
 }
 function parentHref(route, id) {
+  if (route === 'agenda') return '#';
   if (id) return `#${route}`;
   if (GAME_ROUTES.includes(route)) return '#jouer';
   if (route === 'confidentialite') return '#reglages';
@@ -1332,7 +1332,7 @@ function render() {
     case 'reglages': return settingsView();
     case 'jouer': return playView();
     case 'nous': return nousView();
-    case 'agenda': return agendaView();
+    case 'agenda': return agendaView(id);
     case 'souvenirs': return souvenirsView();
     case 'confidentialite': return privacyView();
     default: return todayView();
@@ -1341,7 +1341,7 @@ function render() {
 
 const helpers = {
   esc, name, color, heart, avatar, shell, getState, update, me, other, dayKey, formatDate, dailyText,
-  isMyTurn, isDone, needsGate, sessionTitle, computeScores, burst, burstOn, toast, uid, render, store, todayAgenda,
+  isMyTurn, isDone, needsGate, sessionTitle, computeScores, burst, burstOn, toast, uid, render, store, todayAgenda, homeAgenda,
   get tap() { return tap; },
 };
 initCoupleViews(helpers);

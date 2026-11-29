@@ -709,3 +709,25 @@ body.noscroll { overflow: hidden; }
   background: radial-gradient(100% 70% at 50% 0%, rgba(155, 35, 72, .6), transparent 70%), var(--velvet); }
 .nudge-card p { font-family: var(--serif); font-size: 1.5rem; line-height: 1.25; }
 .nudge-heart { font-size: 4rem; color: var(--rose); animation: beat 1.2s infinite; filter: drop-shadow(0 0 24px rgba(255, 143, 168, .7)); }
+
+/* ---------- 4 onglets sur une ligne + agenda de l'accueil ---------- */
+.tabs-bar { grid-template-columns: repeat(4, 1fr); padding-left: 8px; padding-right: 8px; }
+.tab-i { font-size: .72rem; white-space: nowrap; }
+.home-ag { display: flex; flex-direction: column; gap: 12px; }
+.ha-head { display: flex; align-items: baseline; justify-content: space-between; }
+.ha-head .sub { margin: 0; }
+.ha-head .link { min-height: 44px; display: inline-flex; align-items: center; }
+.week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+.wd { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0 14px; border-radius: 14px; border: 1px solid var(--line); background: rgba(35, 18, 42, .55); }
+.wd-l { font-size: .68rem; color: var(--mist); text-transform: capitalize; }
+.wd-n { font-family: var(--serif); font-size: 1.2rem; }
+.wd.today { border-color: var(--rose); background: rgba(155, 35, 72, .35); }
+.wd.today .wd-l { color: var(--rose); }
+.wd .dots { bottom: 5px; }
+.ha-next { list-style: none; margin: 0; padding: 0; }
+.ha-next li { display: flex; flex-direction: column; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.ha-when { font-size: .82rem; color: var(--gold); }
+.ha-label { font-family: var(--serif); font-size: 1.12rem; }
+.ha-label .mini { color: var(--gold); }
+.ha-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ha-actions .btn { padding: 13px 10px; font-size: .92rem; }
