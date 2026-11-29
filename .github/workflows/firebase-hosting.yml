@@ -1,0 +1,26 @@
+# Publie automatiquement le site sur Firebase Hosting (nous-deux.web.app)
+# à chaque modification de la branche main.
+name: Publier sur Firebase Hosting
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Vérifier la clé Firebase
+        id: check
+        run: |
+          if [ -n "${{ secrets.FIREBASE_SERVICE_ACCOUNT }}" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "::warning::Secret FIREBASE_SERVICE_ACCOUNT manquant : publication ignorée."; fi
+      - name: Publier
+        if: steps.check.outputs.ok == 'true'
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          projectId: couple-5c84c
+          channelId: live
