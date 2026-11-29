@@ -141,6 +141,7 @@ function attach(cid) {
     auth.joined = !!state.me;
     auth.waiting = !!state.me && (d.uids || []).length < 2;
     emit();
+    if (state.me && !d.code) ensureCode(cid);
   }, (e) => {
     auth.error = message(e);
     auth.ready = true;
@@ -158,15 +159,34 @@ const randomCode = (n = 6) => Array.from(crypto.getRandomValues(new Uint32Array(
 export const normalizeCode = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').replace(/I/g, '1').slice(0, 6);
 export const coupleCode = () => state.code || '';
 
+// Les anciens couples (créés avant les codes) reçoivent leur code automatiquement
+let ensuring = false;
+async function newFreeCode() {
+  for (let i = 0; i < 6; i++) {
+    const c = randomCode();
+    if (!(await fb.F.getDoc(fb.F.doc(fb.db, 'codes', c))).exists()) return c;
+  }
+  throw new Error('Impossible de créer un code, réessaie.');
+}
+async function ensureCode(cid) {
+  if (ensuring) return;
+  ensuring = true;
+  try {
+    const code = await newFreeCode();
+    await fb.F.setDoc(fb.F.doc(fb.db, 'codes', code), { coupleId: cid, createdBy: fb.auth.currentUser.uid, createdAt: Date.now() });
+    await fb.F.updateDoc(coupleRef(cid), { code });
+  } catch (e) {
+    auth.error = message(e);
+    emit();
+  } finally {
+    ensuring = false;
+  }
+}
+
 export async function createCouple() {
   need();
   const u = fb.auth.currentUser;
-  let code = '';
-  for (let i = 0; i < 6 && !code; i++) {
-    const c = randomCode();
-    if (!(await fb.F.getDoc(fb.F.doc(fb.db, 'codes', c))).exists()) code = c;
-  }
-  if (!code) throw new Error('Impossible de créer un code, réessaie.');
+  const code = await newFreeCode();
   const cid = fb.F.doc(fb.F.collection(fb.db, 'couples')).id;
   const batch = fb.F.writeBatch(fb.db);
   batch.set(coupleRef(cid), { ...emptyData(), uids: [u.uid], players: { p1: { name: myName(u), uid: u.uid } }, code, createdAt: Date.now() });

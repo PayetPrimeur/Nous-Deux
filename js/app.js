@@ -289,20 +289,25 @@ function waitPartnerView() {
         <h1 class="pair-title">Votre<br><em>code</em></h1>
         <p>Envoie ce code à ta moitié. Dès qu’il ou elle l’entre, l’app s’ouvre pour vous deux.</p>
       </div>
-      <div class="code-big" aria-label="Code ${esc(code.split('').join(' '))}">${code.split('').map((c) => `<span>${esc(c)}</span>`).join('')}</div>
-      <button class="btn primary" data-action="share-code">Envoyer le code à ma moitié</button>
-      <p class="hint center">Le lien envoyé remplit le code tout seul. Ta moitié n’a qu’à créer son compte.</p>
+      ${code
+        ? `<div class="code-big" aria-label="Code ${esc(code.split('').join(' '))}">${code.split('').map((c) => `<span>${esc(c)}</span>`).join('')}</div>
+           <button class="btn primary" data-action="share-code">Envoyer le code à ma moitié</button>
+           <button class="btn line" data-action="copy-code">Copier le lien d’invitation</button>
+           <p class="hint center">Le lien remplit le code tout seul : ta moitié n’a qu’à créer son compte sur <b>${esc(location.host)}</b>.</p>`
+        : `<p class="hint center">Création de votre code…</p>`}
+      ${auth.error ? `<p class="auth-msg err center">${esc(auth.error)}</p>` : ''}
       <div class="waiting-dots" aria-hidden="true"><span></span><span></span><span></span></div>
       <p class="foot"><button class="link" data-action="logout">Me déconnecter</button></p>
     </main>`;
 }
 
-async function shareCode() {
+async function shareCode(copyOnly = false) {
   const code = store.coupleCode();
+  if (!code) return;
   const url = inviteLink(code);
   const text = `Rejoins-moi sur Nous deux ! Notre code : ${code}`;
   try {
-    if (navigator.share) { await navigator.share({ title: 'Nous deux', text, url }); return; }
+    if (!copyOnly && navigator.share) { await navigator.share({ title: 'Nous deux', text: `${text}\n${url}` }); return; }
   } catch (e) {
     if (e.name === 'AbortError') return;
   }
@@ -833,6 +838,7 @@ const actions = {
     }
   },
   'share-code'() { shareCode(); },
+  'copy-code'() { shareCode(true); },
   retry() { location.reload(); },
   ...nousActions,
   ...souvenirsActions,
