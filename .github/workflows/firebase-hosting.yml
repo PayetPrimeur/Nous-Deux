@@ -14,8 +14,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Vérifier la clé Firebase
         id: check
+        env:
+          KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
-          if [ -n "${{ secrets.FIREBASE_SERVICE_ACCOUNT }}" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "::warning::Secret FIREBASE_SERVICE_ACCOUNT manquant : publication ignorée."; fi
+          if [ -n "$KEY" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "::warning::Secret FIREBASE_SERVICE_ACCOUNT manquant : publication ignorée."; fi
       - name: Publier
         if: steps.check.outputs.ok == 'true'
         uses: FirebaseExtended/action-hosting-deploy@v0
