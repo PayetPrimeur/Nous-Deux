@@ -295,8 +295,14 @@ function waitPartnerView() {
            <button class="btn line" data-action="copy-code">Copier le lien d’invitation</button>
            <p class="hint center">Le lien remplit le code tout seul : ta moitié n’a qu’à créer son compte sur <b>${esc(location.host)}</b>.</p>`
         : `<p class="hint center">Création de votre code…</p>`}
-      ${auth.error ? `<p class="auth-msg err center">${esc(auth.error)}</p>` : ''}
       <div class="waiting-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+      <p class="ou-sep">ou</p>
+      <form class="auth" data-action="join-code">
+        <h2>Ta moitié t’a déjà envoyé un code ?</h2>
+        <input name="code" class="code-input" required maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="K7M2QX" aria-label="Code reçu">
+        <button class="btn line" type="submit">Rejoindre avec ce code</button>
+      </form>
+      ${auth.error ? `<p class="auth-msg err center">${esc(auth.error)}</p>` : ''}
       <p class="foot"><button class="link" data-action="logout">Me déconnecter</button></p>
     </main>`;
 }

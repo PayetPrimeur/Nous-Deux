@@ -202,9 +202,13 @@ export async function joinCouple(rawCode) {
   const u = fb.auth.currentUser;
   const code = normalizeCode(rawCode);
   if (code.length !== 6) throw new Error('Le code fait 6 caractères.');
+  if (code === state.code) throw new Error('C’est ton propre code : envoie-le plutôt à ta moitié.');
   const c = await fb.F.getDoc(fb.F.doc(fb.db, 'codes', code));
   if (!c.exists()) throw new Error('Ce code n’existe pas. Vérifie-le avec ta moitié.');
   const cid = c.data().coupleId;
+  // Si on avait déjà créé un couple vide (en attente), on le quitte après avoir rejoint l'autre
+  const oldCid = coupleId && coupleId !== cid && auth.waiting ? coupleId : null;
+  const oldCode = oldCid ? state.code : '';
   await fb.F.runTransaction(fb.db, async (tx) => {
     const snap = await tx.get(coupleRef(cid));
     if (!snap.exists()) throw new Error('Ce couple n’existe plus.');
@@ -221,7 +225,14 @@ export async function joinCouple(rawCode) {
   });
   try { localStorage.removeItem('pendingCode'); } catch { /* rien */ }
   auth.needPair = false;
+  auth.waiting = false;
   detach();
+  if (oldCid) {
+    try {
+      if (oldCode) await fb.F.deleteDoc(fb.F.doc(fb.db, 'codes', oldCode));
+      await fb.F.updateDoc(coupleRef(oldCid), { uids: fb.F.arrayRemove(u.uid) });
+    } catch { /* l'ancien couple vide restera, sans conséquence */ }
+  }
   attach(cid);
 }
 
