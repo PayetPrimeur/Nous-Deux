@@ -180,7 +180,7 @@ const store = () => h.store;
 
 // ---------- Onglet Jouer ----------
 // Petites illustrations des tuiles de jeux (traits fins, aux couleurs de l'app)
-const GAME_ICONS = {
+export const GAME_ICONS = {
   who: '<circle cx="17" cy="20" r="7"/><circle cx="31" cy="20" r="7"/><path d="M6 40c1-7 6-10 11-10s9 2 11 6M24 36c2-4 5-6 7-6 5 0 10 3 11 10"/><path d="M24 7.5c0-2 1.6-3.2 3.3-3.2s3 1.2 3 2.8c0 2.3-3 2.4-3 4.6" stroke-linecap="round"/>',
   tier: '<rect x="6" y="8" width="8" height="8" rx="2" class="f1"/><rect x="6" y="20" width="8" height="8" rx="2" class="f2"/><rect x="6" y="32" width="8" height="8" rx="2" class="f3"/><path d="M19 12h20M19 24h14M19 36h8" stroke-linecap="round"/>',
   wyr: '<path d="M24 6v36" stroke-dasharray="3 4"/><path d="M8 18l8-8M8 18l8 8M8 18h12M40 30l-8-8M40 30l-8 8M40 30H28" stroke-linecap="round" stroke-linejoin="round"/>',

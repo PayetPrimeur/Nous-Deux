@@ -1,6 +1,6 @@
 // Mode hors ligne : l'app s'ouvre même sans réseau (exigé par l'App Store pour une app web emballée).
 // Stratégie « réseau d'abord » : on prend toujours la dernière version, et le cache sert de secours.
-const CACHE = 'nous-deux-v14';
+const CACHE = 'nous-deux-v15';
 const SHELL = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest',
   'js/app.js', 'js/store.js', 'js/sky.js', 'js/data.js', 'js/views-couple.js', 'js/views-agenda.js', 'js/views-live.js', 'js/questions/live.js', 'js/firebase-config.js',

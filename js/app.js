@@ -4,6 +4,7 @@ import { DAILY_CHOICE } from './questions/daily-choice.js';
 import { startSky } from './sky.js';
 import { initLiveViews, liveView, liveActions, liveTick, liveBanner, tierHubView } from './views-live.js';
 import { initAgendaViews, agendaView, agendaActions, todayAgenda, homeAgenda } from './views-agenda.js';
+import { GAME_ICONS } from './views-couple.js';
 import { initCoupleViews, todayView, playView, nousView, souvenirsView, privacyView, nousActions, souvenirsActions } from './views-couple.js';
 
 const { getState, update, subscribe, auth } = store;
@@ -619,12 +620,10 @@ function dailyView() {
 
 // ---------- Tu préfères ----------
 function wyrList() {
-  const list = getState().sessions.filter((s) => s.game === 'wyr').slice().reverse();
-  shell(`
-    <h1 class="title">Tu préfères</h1>
-    <p class="lead">Huit dilemmes chacun de votre côté. À la fin, on mesure votre compatibilité.</p>
-    <button class="btn primary" data-action="wyr-new">Nouvelle partie</button>
-    ${sessionList(list)}`);
+  lobbyView('wyr', {
+    rules: 'Huit dilemmes chacun de votre côté, puis votre score de compatibilité.',
+    start: [{ action: 'wyr-new', label: 'Nouvelle partie' }],
+  });
 }
 
 const GAME_TITLE = { wyr: 'Tu préfères', who: 'Qui de nous deux', know: 'Qui me connaît le mieux' };
@@ -694,12 +693,10 @@ const reveals = {}; // avancement de la révélation, par partie
 const revealOf = (id) => (reveals[id] ||= { i: 0, shown: false });
 
 function whoList() {
-  const list = getState().sessions.filter((s) => s.game === 'who').slice().reverse();
-  shell(`
-    <h1 class="title">Qui de nous deux</h1>
-    <p class="lead">Dix questions. Chacun désigne en secret l’un de vous deux, puis vous découvrez vos réponses une par une.</p>
-    <button class="btn primary" data-action="who-new">Nouvelle partie</button>
-    ${sessionList(list)}`);
+  lobbyView('who', {
+    rules: 'Dix questions. Chacun désigne l’un de vous deux en secret, puis révélation ensemble.',
+    start: [{ action: 'who-new', label: 'Nouvelle partie' }],
+  });
 }
 
 function whoPlay(s) {
@@ -779,16 +776,14 @@ function whoResult(s) {
 
 // ---------- Qui me connaît le mieux ----------
 function knowList() {
-  const list = getState().sessions.filter((s) => s.game === 'know').slice().reverse();
   const o = other(me());
-  shell(`
-    <h1 class="title">Qui me connaît le mieux</h1>
-    <p class="lead">L’un répond à six questions sur lui-même, l’autre devine. Chaque bonne réponse rapporte un point.</p>
-    <div class="stack">
-      <button class="btn primary" data-action="know-new" data-subject="${me()}">${esc(name(o))} devine mes réponses</button>
-      <button class="btn line" data-action="know-new" data-subject="${o}">Je devine les réponses de ${esc(name(o))}</button>
-    </div>
-    ${sessionList(list)}`);
+  lobbyView('know', {
+    rules: 'L’un répond à six questions sur soi, l’autre devine. Une bonne réponse = un point.',
+    start: [
+      { action: 'know-new', subject: me(), label: `${name(o)} me devine`, sub: 'Tu réponds sur toi' },
+      { action: 'know-new', subject: o, label: `Je devine ${name(o)}`, sub: `${name(o)} répond d’abord` },
+    ],
+  });
 }
 
 function knowPlay(s) {
@@ -839,6 +834,79 @@ function knowResult(s) {
     }).join('')}
     </ul>
     <button class="btn primary" data-action="know-new" data-subject="${guesser}">Inverser les rôles</button>`);
+}
+
+// ---------- Écran de lancement d'un jeu (façon jeu vidéo) ----------
+const GAME_NAME = { wyr: 'Tu préfères', who: 'Qui de nous deux', know: 'Qui me connaît le mieux' };
+function gameStats(game) {
+  const done = getState().sessions.filter((s) => s.game === game && sessionState(s).key === 'done');
+  if (!done.length) return [];
+  const last = done[done.length - 1];
+  if (game === 'wyr') {
+    const best = Math.max(...done.map(wyrScore));
+    return [[done.length, done.length > 1 ? 'parties' : 'partie'], [`${best} %`, 'record'], [`${wyrScore(last)} %`, 'dernière']];
+  }
+  if (game === 'who') {
+    const best = Math.max(...done.map(whoAgree));
+    return [[done.length, done.length > 1 ? 'parties' : 'partie'], [`${best}/10`, 'record d’accord'], [`${whoAgree(last)}/10`, 'dernière']];
+  }
+  const pts = { p1: 0, p2: 0 };
+  done.forEach((s) => { pts[other(s.subject)] += knowScore(s); });
+  return [[done.length, done.length > 1 ? 'parties' : 'partie'], [pts.p1, `points ${name('p1')}`], [pts.p2, `points ${name('p2')}`]];
+}
+function lobbyView(game, { rules, start }) {
+  const all = getState().sessions.filter((s) => s.game === game).slice().reverse();
+  const active = all.filter((s) => sessionState(s).key !== 'done');
+  const done = all.filter((s) => sessionState(s).key === 'done').slice(0, 12);
+  // L'action principale suit la situation : résultats à découvrir > à toi de jouer > nouvelle partie
+  const reveal = active.find((s) => sessionState(s).key === 'gate');
+  const mine = active.find((s) => sessionState(s).key === 'mine');
+  const focus = reveal || mine;
+  const stats = gameStats(game);
+  const slot = (s) => {
+    const st = sessionState(s);
+    const ring = (p) => {
+      const pr = sessionProgress(s, p);
+      const deg = Math.round((pr.done / pr.n) * 360);
+      return `<span class="ring" style="--c:${color(p)};--deg:${deg}deg">${avatar(p, 'sm')}</span>`;
+    };
+    return `<a class="slot ${st.key}" href="#${game}-${s.id}">
+      <span class="slot-rib">${st.key === 'mine' ? 'À toi' : st.key === 'gate' ? 'Résultats !' : 'En attente'}</span>
+      <span class="slot-rings">${ring('p1')}${ring('p2')}</span>
+      <span class="slot-t">${esc(game === 'know' ? `Sur ${name(s.subject)}` : `Partie du ${shortDate(s.createdAt)}`)}</span>
+      <span class="slot-s">${st.key === 'wait' ? esc(`${name(sessionTurn(s)[0])} joue…`) : st.key === 'gate' ? 'À découvrir ensemble' : 'Continue ta partie'}</span>
+    </a>`;
+  };
+  shell(`
+    <section class="banner t-${game}">
+      <svg class="banner-ic" viewBox="0 0 48 48" aria-hidden="true">${GAME_ICONS[game]}</svg>
+      <h1 class="banner-t">${GAME_NAME[game]}</h1>
+      <p class="banner-r">${esc(rules)}</p>
+    </section>
+
+    ${stats.length ? `<div class="stats3">${stats.map(([v, l]) => `<div class="st3"><b>${esc(String(v))}</b><span>${esc(l)}</span></div>`).join('')}</div>` : ''}
+
+    ${focus ? `
+      <a class="cta-game ${reveal ? 'rose' : 'gold'}" href="#${game}-${focus.id}">
+        <span class="cta-play">${reveal ? heart() : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>'}</span>
+        <span class="cta-txt"><b>${reveal ? 'Découvrir les résultats' : 'Continuer'}</b><span>${esc(reveal ? `Ensemble avec ${name(other(me()))}` : game === 'know' ? `Partie sur ${name(focus.subject)}` : `Partie du ${shortDate(focus.createdAt)}`)}</span></span>
+      </a>` : ''}
+
+    <div class="new-games ${start.length > 1 ? 'two' : ''}">
+      ${start.map((b) => `<button class="${focus ? 'cta-sec' : 'cta-game gold'}" data-action="${b.action}" ${b.subject ? `data-subject="${b.subject}"` : ''}>
+        ${focus ? '' : '<span class="cta-play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg></span>'}
+        <span class="cta-txt"><b>${esc(b.label)}</b>${b.sub ? `<span>${esc(b.sub)}</span>` : focus ? '' : '<span>Lancer une partie</span>'}</span>
+      </button>`).join('')}
+    </div>
+
+    ${active.length ? `<h2 class="sub">Vos parties en cours</h2><div class="slots">${active.map(slot).join('')}</div>` : ''}
+
+    ${done.length ? `<h2 class="sub">Vos résultats</h2><div class="medals">${done.map((s) => `
+      <a class="medal" href="#${game}-${s.id}">
+        <span class="medal-c">${esc(sessionResult(s))}</span>
+        <span class="medal-d">${esc(game === 'know' ? name(other(s.subject)) : shortDate(s.createdAt))}</span>
+      </a>`).join('')}</div>` : ''}
+  `);
 }
 
 // ---------- Cartes de parties ----------
