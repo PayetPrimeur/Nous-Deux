@@ -5,6 +5,7 @@ import { startSky } from './sky.js';
 import { initLiveViews, liveView, liveActions, liveTick, liveBanner, tierHubView } from './views-live.js';
 import { initAgendaViews, agendaView, agendaActions, todayAgenda, homeAgenda } from './views-agenda.js';
 import { GAME_ICONS } from './views-couple.js';
+import { initCanapeViews, canapeView, canapeActions, portraitBlock } from './views-canape.js';
 import { initCoupleViews, todayView, playView, nousView, souvenirsView, privacyView, nousActions, souvenirsActions } from './views-couple.js';
 
 const { getState, update, subscribe, auth } = store;
@@ -177,7 +178,7 @@ const TAB_ICONS = {
   souvenirs: '<path d="M8 3h8M9 3v3.2C6.8 7.3 6 9.2 6 11v7a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-7c0-1.8-.8-3.7-3-4.8V3"/><path d="M9.5 14.5h5"/>',
 };
 const TABS = [['today', '', 'Accueil'], ['play', 'jouer', 'Jouer'], ['nous', 'nous', 'Nous'], ['souvenirs', 'souvenirs', 'Souvenirs']];
-const GAME_ROUTES = ['wyr', 'know', 'who', 'wheel', 'scores', 'soiree', 'tier'];
+const GAME_ROUTES = ['wyr', 'know', 'who', 'wheel', 'scores', 'soiree', 'tier', 'canape', 'go'];
 function routeParts() {
   const hash = location.hash.replace(/^#/, '');
   return { route: hash.split('-')[0], id: hash.split('-').slice(1).join('-') };
@@ -191,6 +192,7 @@ function activeTab(route) {
 }
 function parentHref(route, id) {
   if (route === 'agenda') return '#';
+  if (id && ['wyr', 'who', 'know'].includes(route)) return '#jouer';
   if (id) return `#${route}`;
   if (GAME_ROUTES.includes(route)) return '#jouer';
   if (route === 'confidentialite') return '#reglages';
@@ -255,6 +257,79 @@ function restoreInputs(kept, changed) {
 function passPhone(p) {
   if (store.MODE !== 'local') return '';
   return `<button class="btn line" data-action="switch-to" data-p="${p}">Passer le téléphone à ${esc(name(p))}</button>`;
+}
+
+// Relais : chacun joue quand il veut. Si l'autre a déjà répondu, on découvre sa réponse tout de suite.
+const relay = (s) => s.v === 3;
+let flash = null; // { id, i } : réponse de l'autre affichée juste après la mienne
+let flashT = null;
+function setFlash(id, i) {
+  flash = { id, i };
+  clearTimeout(flashT);
+  flashT = setTimeout(() => { flash = null; render(); }, 3200);
+}
+function partnerAhead(id, role) {
+  const s = getState().sessions.find((x) => x.id === id);
+  if (!relay(s)) return;
+  const mineArr = s.answers[role || me()] || [];
+  const theirs = s.game === 'know' ? s.answers.subject : s.answers[other(me())] || [];
+  if (theirs.length > mineArr.length) setFlash(id, mineArr.length);
+}
+function markSeen(s) {
+  if (!relay(s) || !isDone(s) || s.seen?.[me()]) return;
+  setTimeout(() => update((st) => {
+    const x = st.sessions.find((y) => y.id === s.id);
+    if (!x) return;
+    x.seen ||= {};
+    x.seen[st.me] = true;
+    if (store.MODE === 'local') x.seen[other(st.me)] = true;
+  }), 0);
+}
+// Écran quand j'ai fini avant l'autre : pas d'attente, on part faire autre chose
+function sentBlock(s) {
+  const o = other(me());
+  return shell(`
+    <div class="waiting">
+      <div class="seal-big">${heart()}</div>
+      <p><b>Tes réponses sont envoyées.</b><br>${esc(name(o))} découvrira les tiennes au fur et à mesure en jouant. Le bilan apparaîtra dès que ${esc(name(o))} aura fini.</p>
+      ${passPhone(o)}
+      <div class="stack wide">
+        <a class="btn primary" href="#jouer">Jouer à autre chose</a>
+        <a class="btn line" href="#">Retour à l’accueil</a>
+      </div>
+    </div>`);
+}
+const flashWrap = (s, i, inner) => shell(`
+  <div class="steps">${s.items.map((_, j) => `<span class="${j <= i ? 'done' : ''}">${heart()}</span>`).join('')}</div>
+  <button class="flash" data-action="flash-next">${inner}<span class="flash-tap">Touche pour continuer</span></button>`, { cls: 'play' });
+function wyrFlash(s, i) {
+  const pair = WYR[s.items[i]];
+  const a = s.answers.p1[i], b = s.answers.p2[i];
+  const opt = (k) => `<span class="rc-opt ${a === k || b === k ? 'picked' : ''}"><span class="rc-who">${a === k ? avatar('p1', 'sm') : ''}${b === k ? avatar('p2', 'sm') : ''}</span><span class="rc-txt">${esc(pair[k])}</span></span>`;
+  return flashWrap(s, i, `<span class="flash-v ${a === b ? 'same' : ''}">${a === b ? `${heart()} Pareil !` : 'Pas pareil'}</span>
+    <span class="rc-duel">${opt(0)}<span class="rc-ou">ou</span>${opt(1)}</span>`);
+}
+function whoFlash(s, i) {
+  const a = s.answers.p1[i], b = s.answers.p2[i];
+  const pick = (voter, chosen) => `<span class="rc-pick" style="--c:${color(chosen)}"><span class="rc-voter">${esc(name(voter))}</span><span class="rc-arrow">→</span>${avatar(chosen, 'sm')}<b>${esc(name(chosen))}</b></span>`;
+  return flashWrap(s, i, `<span class="kicker">Qui de nous deux…</span><span class="flash-q">${esc(WHO[s.items[i]])}</span>
+    <span class="flash-v ${a === b ? 'same' : ''}">${a === b ? `${heart()} D’accord : ${esc(name(a))} !` : 'Pas d’accord'}</span>
+    <span class="rc-picks">${pick('p1', a)}${pick('p2', b)}</span>`);
+}
+function knowFlash(s, i) {
+  const item = KNOW[s.items[i]];
+  const ok = s.answers.guess[i] === s.answers.subject[i];
+  return flashWrap(s, i, `<span class="flash-q">${esc(item.q)}</span>
+    <span class="flash-v ${ok ? 'same' : ''}">${ok ? `${heart()} Trouvé !` : 'Raté'}</span>
+    <span class="flash-a">${esc(name(s.subject))} a répondu <b style="color:${color(s.subject)}">${esc(item.o[s.answers.subject[i]])}</b></span>`);
+}
+// Boutons de fin de partie : rejouer ou quitter, l'historique en lien discret
+function endBtns(game, primary) {
+  return `<div class="stack">
+    ${primary}
+    <a class="btn line" href="#jouer">Quitter</a>
+    <a class="link center" href="#${game}">Historique des parties</a>
+  </div>`;
 }
 
 function waitBlock(p, text) {
@@ -433,7 +508,7 @@ function deleteSession(id) {
   if (!x) return;
   confirmBox(`Supprimer cette partie de ${esc(GAME_NAME[x.game])} ?<br><span class="hint">Elle disparaîtra aussi pour ${esc(name(other(me())))}.</span>`, 'Supprimer la partie', () => {
     update((st) => { st.sessions = st.sessions.filter((y) => y.id !== id); });
-    if (location.hash.includes(id)) location.hash = x.game;
+    if (location.hash.includes(id)) location.hash = 'jouer';
     toast('Partie supprimée');
   });
 }
@@ -660,9 +735,11 @@ function sessionGate(s) {
   return shell(`<h1 class="title">${GAME_TITLE[s.game]}</h1>${gateBlock({ title: 'Vous avez fini tous les deux !', ready: s.ready, action: 'ready-session', id: s.id })}`, { cls: 'play' });
 }
 function wyrPlay(s) {
+  if (flash?.id === s.id && s.answers.p1[flash.i] != null && s.answers.p2[flash.i] != null) return wyrFlash(s, flash.i);
   if (isDone(s) && needsGate(s)) return sessionGate(s);
-  if (isDone(s)) return wyrResult(s);
+  if (isDone(s)) { markSeen(s); return wyrResult(s); }
   const mine = s.answers[me()] || [];
+  if (mine.length >= s.items.length && relay(s)) return sentBlock(s);
   if (mine.length >= s.items.length) {
     return shell(`<h1 class="title">Tu préfères</h1>${waitBlock(other(me()), `C’est fait pour toi.<br>On attend ${esc(name(other(me())))} pour voir le résultat.`)}`);
   }
@@ -719,7 +796,7 @@ function wyrResult(s) {
       </div>`;
     }).join('')}
     </div>
-    <button class="btn primary" data-action="wyr-new">Rejouer</button>`, { cls: first ? 'first' : '' });
+    ${endBtns('wyr', '<button class="btn primary" data-action="wyr-new">Rejouer</button>')}`, { cls: first ? 'first' : '' });
   if (first && pct >= 50) setTimeout(() => burstOn('.meter', 24), 1500);
 }
 
@@ -735,9 +812,11 @@ function whoList() {
 }
 
 function whoPlay(s) {
+  if (flash?.id === s.id && s.answers.p1[flash.i] != null && s.answers.p2[flash.i] != null) return whoFlash(s, flash.i);
   if (isDone(s) && needsGate(s)) return sessionGate(s);
-  if (isDone(s)) return whoResult(s);
+  if (isDone(s)) { markSeen(s); return whoResult(s); }
   const mine = s.answers[me()] || [];
+  if (mine.length >= s.items.length && relay(s)) return sentBlock(s);
   if (mine.length >= s.items.length) {
     return shell(`<h1 class="title">Qui de nous deux</h1>${waitBlock(other(me()), `C’est fait pour toi.<br>Dès que ${esc(name(other(me())))} a répondu, vous découvrez vos réponses.`)}`);
   }
@@ -758,7 +837,7 @@ function whoResult(s) {
   const n = s.items.length;
   const shared = s.v === 2;
   const r = reveals[s.id];
-  if (shared ? !s.rv?.done : (!s.seen?.[me()] || r)) {
+  if (!relay(s) && (shared ? !s.rv?.done : (!s.seen?.[me()] || r))) {
     const st = shared ? (s.rv || { i: 0, shown: false }) : revealOf(s.id);
     if (shared && st.i === 0 && !st.shown) playReveal(`s-${s.id}`, s.revealedAt);
     const i = st.i;
@@ -811,10 +890,7 @@ function whoResult(s) {
       </div>`;
     }).join('')}
     </div>
-    <div class="stack">
-      <button class="btn primary" data-action="who-new">Rejouer</button>
-      <button class="btn line" data-action="who-replay" data-id="${s.id}">Revoir la révélation</button>
-    </div>`);
+    ${endBtns('who', `<button class="btn primary" data-action="who-new">Rejouer</button>${relay(s) ? '' : `<button class="btn line" data-action="who-replay" data-id="${s.id}">Revoir la révélation</button>`}`)}`);
 }
 
 // ---------- Qui me connaît le mieux ----------
@@ -830,10 +906,12 @@ function knowList() {
 }
 
 function knowPlay(s) {
+  if (flash?.id === s.id && s.answers.guess?.[flash.i] != null) return knowFlash(s, flash.i);
   const turn = sessionTurn(s);
   if (!turn && needsGate(s)) return sessionGate(s);
-  if (!turn) return knowResult(s);
+  if (!turn) { markSeen(s); return knowResult(s); }
   const subj = s.subject;
+  if (!turn.includes(me()) && relay(s) && me() === subj) return sentBlock(s);
   if (!turn.includes(me())) {
     const txt = turn[0] === subj
       ? `${esc(name(subj))} doit d’abord répondre aux questions sur soi.`
@@ -883,7 +961,7 @@ function knowResult(s) {
       </div>`;
     }).join('')}
     </div>
-    <button class="btn primary" data-action="know-new" data-subject="${guesser}">Inverser les rôles</button>`);
+    ${endBtns('know', `<button class="btn primary" data-action="know-new" data-subject="${guesser}">Inverser les rôles</button>`)}`);
 }
 
 // ---------- Écran de lancement d'un jeu (façon jeu vidéo) ----------
@@ -924,7 +1002,7 @@ function lobbyView(game, { rules, start }) {
       <span class="slot-rib">${st.key === 'mine' ? 'À toi' : st.key === 'gate' ? 'Résultats !' : 'En attente'}</span>
       <span class="slot-rings">${ring('p1')}${ring('p2')}</span>
       <span class="slot-t">${esc(game === 'know' ? `Sur ${name(s.subject)}` : `Partie du ${shortDate(s.createdAt)}`)}</span>
-      <span class="slot-s">${st.key === 'wait' ? esc(`${name(sessionTurn(s)[0])} joue…`) : st.key === 'gate' ? 'À découvrir ensemble' : 'Continue ta partie'}</span>
+      <span class="slot-s">${st.key === 'wait' ? esc(`${name(sessionTurn(s)[0])} joue…`) : st.key === 'gate' ? (relay(s) ? 'Le bilan est prêt' : 'À découvrir ensemble') : 'Continue ta partie'}</span>
     </a></div>`;
   };
   shell(`
@@ -939,7 +1017,7 @@ function lobbyView(game, { rules, start }) {
     ${focus ? `
       <a class="cta-game ${reveal ? 'rose' : 'gold'}" href="#${game}-${focus.id}">
         <span class="cta-play">${reveal ? heart() : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>'}</span>
-        <span class="cta-txt"><b>${reveal ? 'Découvrir les résultats' : 'Continuer'}</b><span>${esc(reveal ? `Ensemble avec ${name(other(me()))}` : game === 'know' ? `Partie sur ${name(focus.subject)}` : `Partie du ${shortDate(focus.createdAt)}`)}</span></span>
+        <span class="cta-txt"><b>${reveal ? 'Découvrir les résultats' : 'Continuer'}</b><span>${esc(reveal ? (relay(reveal) ? 'Le bilan est prêt' : `Ensemble avec ${name(other(me()))}`) : game === 'know' ? `Partie sur ${name(focus.subject)}` : `Partie du ${shortDate(focus.createdAt)}`)}</span></span>
       </a>` : ''}
 
     <div class="new-games ${start.length > 1 ? 'two' : ''}">
@@ -972,7 +1050,7 @@ function sessionProgress(s, p) {
 function sessionState(s) {
   const turn = sessionTurn(s);
   if (!turn && needsGate(s)) return { key: 'gate', cta: 'Découvrir ensemble', tone: 'rose' };
-  if (!turn && s.game === 'who' && !s.seen?.[me()]) return { key: 'gate', cta: 'Découvrir', tone: 'rose' };
+  if (!turn && (s.game === 'who' || relay(s)) && !s.seen?.[me()]) return { key: 'gate', cta: relay(s) ? 'Voir le bilan' : 'Découvrir', tone: 'rose' };
   if (!turn) return { key: 'done' };
   if (turn.includes(me())) return { key: 'mine', cta: 'À toi de jouer', tone: 'gold' };
   return { key: 'wait', cta: `${name(turn[0])} joue…`, tone: 'mute' };
@@ -1017,6 +1095,20 @@ function sessionList(list) {
         <span class="pd-score">${esc(sessionResult(s))}</span>
         <span class="pd-date">${esc(s.game === 'know' ? `Sur ${name(s.subject)}` : shortDate(s.createdAt))}</span>
       </a>`).join('')}</div>` : ''}`;
+}
+
+// Depuis l'onglet Jouer : on reprend la partie qui m'attend, sinon on en lance une, sans passer par le lobby
+function goSession(game, id) {
+  if (location.hash.startsWith('#go-')) location.replace(`#${game}-${id}`);
+  else location.hash = `${game}-${id}`;
+}
+function quickStart(game) {
+  const s = getState();
+  const mine = s.sessions.slice().reverse().find((x) => x.game === game && ['mine', 'gate'].includes(sessionState(x).key));
+  if (mine) return goSession(game, mine.id);
+  if (game === 'know') return actions['know-new']({ dataset: { subject: me() } });
+  if (actions[`${game}-new`]) return actions[`${game}-new`]();
+  location.replace('#jouer');
 }
 
 // ---------- Roue du destin ----------
@@ -1309,12 +1401,13 @@ const actions = {
     });
   },
   'wyr-new'() {
-    const s = { id: uid(), v: 2, game: 'wyr', createdAt: Date.now(), items: pickFresh('wyr', WYR.length, WYR_LEN), answers: { p1: [], p2: [] } };
+    const s = { id: uid(), v: 3, game: 'wyr', createdAt: Date.now(), items: pickFresh('wyr', WYR.length, WYR_LEN), answers: { p1: [], p2: [] } };
     update((st) => { st.sessions.push(s); });
-    location.hash = `wyr-${s.id}`;
+    goSession('wyr', s.id);
   },
   'wyr-pick'(el) {
     burst(tap.x, tap.y, 10);
+    partnerAhead(el.dataset.id);
     el.classList.add('chosen');
     setTimeout(() => update((st) => {
       const s = st.sessions.find((x) => x.id === el.dataset.id);
@@ -1323,12 +1416,13 @@ const actions = {
     }), reduceMotion ? 0 : 260);
   },
   'who-new'() {
-    const s = { id: uid(), v: 2, game: 'who', createdAt: Date.now(), items: pickFresh('who', WHO.length, WHO_LEN), answers: { p1: [], p2: [] }, seen: {} };
+    const s = { id: uid(), v: 3, game: 'who', createdAt: Date.now(), items: pickFresh('who', WHO.length, WHO_LEN), answers: { p1: [], p2: [] }, seen: {} };
     update((st) => { st.sessions.push(s); });
-    location.hash = `who-${s.id}`;
+    goSession('who', s.id);
   },
   'who-pick'(el) {
     burst(tap.x, tap.y, 12);
+    partnerAhead(el.dataset.id);
     el.classList.add('chosen');
     setTimeout(() => update((st) => {
       const s = st.sessions.find((x) => x.id === el.dataset.id);
@@ -1359,6 +1453,8 @@ const actions = {
   },
   nudge(el) { sendNudge(el.dataset.kind, el.dataset.href || ''); },
   'sess-del'(el) { deleteSession(el.dataset.id); },
+  'flash-next'() { clearTimeout(flashT); flash = null; render(); },
+  ...canapeActions,
   'who-reveal'(el) {
     const sx = getState().sessions.find((x) => x.id === el.dataset.id);
     if (sx?.v === 2) {
@@ -1405,12 +1501,13 @@ const actions = {
     render();
   },
   'know-new'(el) {
-    const s = { id: uid(), v: 2, game: 'know', createdAt: Date.now(), subject: el.dataset.subject, items: pickFresh('know', KNOW.length, KNOW_LEN), answers: { subject: [], guess: [] } };
+    const s = { id: uid(), v: 3, game: 'know', createdAt: Date.now(), subject: el.dataset.subject, items: pickFresh('know', KNOW.length, KNOW_LEN), answers: { subject: [], guess: [] } };
     update((st) => { st.sessions.push(s); });
-    location.hash = `know-${s.id}`;
+    goSession('know', s.id);
   },
   'know-pick'(el) {
     burst(tap.x, tap.y, 10);
+    { const sx = getState().sessions.find((x) => x.id === el.dataset.id); if (sx && me() !== sx.subject) partnerAhead(sx.id, 'guess'); }
     el.classList.add('chosen');
     setTimeout(() => update((st) => {
       const s = st.sessions.find((x) => x.id === el.dataset.id);
@@ -1489,6 +1586,8 @@ function render() {
     case 'wyr': { const ss = id && findSession('wyr'); return ss ? wyrPlay(ss) : wyrList(); }
     case 'who': { const ss = id && findSession('who'); return ss ? whoPlay(ss) : whoList(); }
     case 'know': { const ss = id && findSession('know'); return ss ? knowPlay(ss) : knowList(); }
+    case 'go': return quickStart(id);
+    case 'canape': return canapeView();
     case 'wheel': return wheelView();
     case 'scores': return scoresView();
     case 'reglages': return settingsView();
@@ -1505,12 +1604,13 @@ function render() {
 
 const helpers = {
   esc, name, color, heart, avatar, shell, getState, update, me, other, dayKey, formatDate, dailyText,
-  isMyTurn, isDone, needsGate, sessionTitle, computeScores, burst, burstOn, toast, uid, render, store, todayAgenda, homeAgenda, sendNudge, liveBanner, sessionCard,
+  isMyTurn, isDone, needsGate, countdown, confirmBox, portraitBlock, sessionTitle, computeScores, burst, burstOn, toast, uid, render, store, todayAgenda, homeAgenda, sendNudge, liveBanner, sessionCard,
   get tap() { return tap; },
 };
 initCoupleViews(helpers);
 initAgendaViews(helpers);
 initLiveViews(helpers);
+initCanapeViews(helpers);
 window.addEventListener('hashchange', render);
 // À minuit pile, l'app passe au nouveau jour (question, humeur…) même si elle reste ouverte
 let lastDay = dayKey();

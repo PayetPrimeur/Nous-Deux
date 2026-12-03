@@ -1,6 +1,8 @@
 // Onglets « Aujourd'hui », « Jouer », « Nous », « Souvenirs » et page Confidentialité.
 // Les fonctions utilitaires sont fournies par app.js via init().
 
+import { CANAPE_ICON } from './views-canape.js';
+
 let h; // outils partagés (esc, name, color, avatar, heart, shell, getState, me, other…)
 export function initCoupleViews(helpers) { h = helpers; }
 
@@ -181,6 +183,7 @@ const store = () => h.store;
 // ---------- Onglet Jouer ----------
 // Petites illustrations des tuiles de jeux (traits fins, aux couleurs de l'app)
 export const GAME_ICONS = {
+  canape: CANAPE_ICON,
   who: '<circle cx="17" cy="20" r="7"/><circle cx="31" cy="20" r="7"/><path d="M6 40c1-7 6-10 11-10s9 2 11 6M24 36c2-4 5-6 7-6 5 0 10 3 11 10"/><path d="M24 7.5c0-2 1.6-3.2 3.3-3.2s3 1.2 3 2.8c0 2.3-3 2.4-3 4.6" stroke-linecap="round"/>',
   tier: '<rect x="6" y="8" width="8" height="8" rx="2" class="f1"/><rect x="6" y="20" width="8" height="8" rx="2" class="f2"/><rect x="6" y="32" width="8" height="8" rx="2" class="f3"/><path d="M19 12h20M19 24h14M19 36h8" stroke-linecap="round"/>',
   wyr: '<path d="M24 6v36" stroke-dasharray="3 4"/><path d="M8 18l8-8M8 18l8 8M8 18h12M40 30l-8-8M40 30l-8 8M40 30H28" stroke-linecap="round" stroke-linejoin="round"/>',
@@ -212,18 +215,15 @@ export function playView() {
       <span class="btn primary">Lancer une soirée</span>
     </a>`}
     <div class="tiles2">
-      ${tile('#who', 'who', 'Qui de nous deux', '10 questions', pending('who'))}
+      ${tile('#canape', 'canape', 'Sur le canapé', 'Un téléphone, rien à écrire')}
+      ${tile('#go-who', 'who', 'Qui de nous deux', '10 questions', pending('who'))}
+      ${tile('#go-wyr', 'wyr', 'Tu préfères', '8 dilemmes', pending('wyr'))}
+      ${tile('#go-know', 'know', 'Qui me connaît', 'Réponds, l’autre devine', pending('know'))}
       ${tile('#tier', 'tier', 'Tier list', tierCount ? `${tierCount} enregistrée${tierCount > 1 ? 's' : ''}` : 'De S à F, ensemble')}
-      ${tile('#wyr', 'wyr', 'Tu préfères', '8 dilemmes', pending('wyr'))}
-      ${tile('#know', 'know', 'Qui me connaît', 'L’un répond, l’autre devine', pending('know'))}
       ${tile('#daily', 'daily', 'Question du jour', 'Une par jour')}
       ${tile('#wheel', 'wheel', 'La roue', 'Elle décide pour vous')}
+      ${tile('#scores', 'scores', 'Les scores', `${esc(name('p1'))} ${sc.pts.p1}, ${esc(name('p2'))} ${sc.pts.p2}`)}
     </div>
-    <a href="#scores" class="scores-row">
-      <svg class="t2-ic sm" viewBox="0 0 48 48" aria-hidden="true">${GAME_ICONS.scores}</svg>
-      <span><b>Tableau des scores</b><br><span class="hint">${esc(name('p1'))} ${sc.pts.p1}, ${esc(name('p2'))} ${sc.pts.p2}</span></span>
-      <span class="chev">›</span>
-    </a>
   `, { back: false });
 }
 
@@ -309,6 +309,8 @@ export function nousView() {
     </section>
 
     ${counter}
+
+    ${h.portraitBlock()}
 
     <section>
       <h2 class="sub">Les prochaines dates</h2>
