@@ -1,8 +1,8 @@
 // Mode hors ligne : l'app s'ouvre même sans réseau (exigé par l'App Store pour une app web emballée).
 // Stratégie « réseau d'abord » : on prend toujours la dernière version, et le cache sert de secours.
-const CACHE = 'nous-deux-v18';
+const CACHE = 'nous-deux-v19';
 const SHELL = [
-  './', 'index.html', 'css/style.css?v=16', 'manifest.webmanifest',
+  './', 'index.html', 'css/style.css?v=17', 'manifest.webmanifest',
   'js/app.js', 'js/store.js', 'js/sky.js', 'js/data.js', 'js/views-couple.js', 'js/views-agenda.js', 'js/views-live.js', 'js/questions/live.js', 'js/firebase-config.js',
   'js/questions/daily.js', 'js/questions/daily-choice.js', 'js/questions/wyr.js', 'js/questions/know.js', 'js/questions/who.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/icon.svg',

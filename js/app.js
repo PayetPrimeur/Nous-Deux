@@ -206,6 +206,9 @@ function shell(body, { back = true, cls = '' } = {}) {
   const showTabs = !cls.includes('play');
   app.classList.toggle('with-tabs', showTabs);
   const kept = keepInputs();
+  // Dans une partie en cours : possibilité de la supprimer
+  const sx = ['wyr', 'who', 'know'].includes(r) && id && getState().sessions.find((x) => x.id === id);
+  if (sx && sessionState(sx).key !== 'done') body += `<p class="foot"><button class="link danger-link" data-action="sess-del" data-id="${sx.id}">Supprimer cette partie</button></p>`;
   app.innerHTML = `
     <header class="bar">
       ${back ? `<a href="${parentHref(r, id)}" class="back" aria-label="Retour">‹ <span>Retour</span></a>` : `<span class="mark">${heart()}</span>`}
@@ -407,6 +410,32 @@ function sessionTitle(x) {
   if (x.game === 'who') return 'Qui de nous deux';
   if (x.game === 'wyr') return 'Tu préfères';
   return `Qui me connaît le mieux, sur ${name(x.subject)}`;
+}
+
+// ---------- Fenêtre de confirmation (dans l'app, pas celle du navigateur) ----------
+function confirmBox(text, yesLabel, onYes) {
+  const ov = document.createElement('div');
+  ov.className = 'nudge-ov';
+  ov.innerHTML = `<div class="nudge-card confirm-card"><p>${text}</p>
+    <button class="btn danger" data-c="yes">${esc(yesLabel)}</button>
+    <button class="btn line" data-c="no">Annuler</button></div>`;
+  document.body.appendChild(ov);
+  ov.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-c]');
+    if (!b && e.target !== ov) return;
+    if (b?.dataset.c === 'yes') onYes();
+    ov.classList.add('out');
+    setTimeout(() => ov.remove(), 300);
+  });
+}
+function deleteSession(id) {
+  const x = getState().sessions.find((y) => y.id === id);
+  if (!x) return;
+  confirmBox(`Supprimer cette partie de ${esc(GAME_NAME[x.game])} ?<br><span class="hint">Elle disparaîtra aussi pour ${esc(name(other(me())))}.</span>`, 'Supprimer la partie', () => {
+    update((st) => { st.sessions = st.sessions.filter((y) => y.id !== id); });
+    if (location.hash.includes(id)) location.hash = x.game;
+    toast('Partie supprimée');
+  });
 }
 
 // ---------- Ensemble : présence, bisous, révélation synchronisée ----------
@@ -675,15 +704,21 @@ function wyrResult(s) {
       <p class="pct">${pct}<small> %</small></p>
       <p class="verdict">${msg}</p>
     </div>
-    <ul class="recap">
+    <h2 class="sub">Le détail</h2>
+    <div class="rcs">
     ${s.items.map((it, i) => {
       const pair = WYR[it];
       const a = s.answers.p1[i], b = s.answers.p2[i];
-      return a === b
-        ? `<li class="same"><span class="r-q">${esc(pair[0])} ou ${esc(pair[1])}</span><span class="r-a">${heart('mini')} Tous les deux : ${esc(pair[a])}</span></li>`
-        : `<li><span class="r-q">${esc(pair[0])} ou ${esc(pair[1])}</span><span class="r-a"><b style="color:${color('p1')}">${esc(name('p1'))}</b> ${esc(pair[a])}<br><b style="color:${color('p2')}">${esc(name('p2'))}</b> ${esc(pair[b])}</span></li>`;
+      const opt = (k) => `<span class="rc-opt ${a === k || b === k ? 'picked' : ''}">
+          <span class="rc-who">${a === k ? avatar('p1', 'xs') : ''}${b === k ? avatar('p2', 'xs') : ''}</span>
+          <span class="rc-txt">${esc(pair[k])}</span>
+        </span>`;
+      return `<div class="rc ${a === b ? 'agree' : ''}">
+        <span class="rc-badge">${a === b ? `${heart('mini')} Pareil` : 'Différent'}</span>
+        <div class="rc-duel">${opt(0)}<span class="rc-ou">ou</span>${opt(1)}</div>
+      </div>`;
     }).join('')}
-    </ul>
+    </div>
     <button class="btn primary" data-action="wyr-new">Rejouer</button>`, { cls: first ? 'first' : '' });
   if (first && pct >= 50) setTimeout(() => burstOn('.meter', 24), 1500);
 }
@@ -753,21 +788,29 @@ function whoResult(s) {
   const most = count.p1 === count.p2 ? null : count.p1 > count.p2 ? 'p1' : 'p2';
   const msg = agree >= n * .8 ? 'Vous vous voyez exactement pareil.' : agree >= n * .5 ? 'Plutôt d’accord, avec quelques débats en vue.' : 'Vous avez des choses à vous dire…';
   shell(`
-    <div class="result">
+    <section class="sum">
       <p class="kicker">Bilan de la partie</p>
+      <div class="sum-score"><b>${agree}</b><span>sur ${n}<br>d’accord</span></div>
       <div class="hearts-row small">${s.items.map((_, i) => heart(s.answers.p1[i] === s.answers.p2[i] ? 'won' : 'lost')).join('')}</div>
-      <p class="pct">${agree}<small> sur ${n}</small></p>
       <p class="verdict">${msg}</p>
-      <p class="hint">${most ? `${esc(name(most))} a été désigné ${count[most]} fois sur ${n * 2}.` : `Égalité parfaite : ${count.p1} fois chacun.`}</p>
-    </div>
-    <ul class="recap">
+      <div class="sum-stats">
+        ${['p1', 'p2'].map((p) => `<div class="ss" style="--c:${color(p)}">${avatar(p, 'sm')}<span><b>${count[p]}</b> fois désigné${count[p] > 1 ? 's' : ''}</span></div>`).join('')}
+      </div>
+    </section>
+    <h2 class="sub">Qui de nous deux…</h2>
+    <div class="rcs">
     ${s.items.map((it, i) => {
       const a = s.answers.p1[i], b = s.answers.p2[i];
-      return a === b
-        ? `<li class="same"><span class="r-q">Qui de nous deux ${esc(WHO[it])}</span><span class="r-a">${heart('mini')} Tous les deux : <b style="color:${color(a)}">${esc(name(a))}</b></span></li>`
-        : `<li><span class="r-q">Qui de nous deux ${esc(WHO[it])}</span><span class="r-a">${esc(name('p1'))} dit <b style="color:${color(a)}">${esc(name(a))}</b>, ${esc(name('p2'))} dit <b style="color:${color(b)}">${esc(name(b))}</b></span></li>`;
+      const pick = (voter, chosen) => `<span class="rc-pick" style="--c:${color(chosen)}"><span class="rc-voter">${esc(name(voter))}</span><span class="rc-arrow">→</span>${avatar(chosen, 'xs')}<b>${esc(name(chosen))}</b></span>`;
+      return `<div class="rc ${a === b ? 'agree' : ''}">
+        <span class="rc-badge">${a === b ? `${heart('mini')} D’accord` : 'Pas d’accord'}</span>
+        <p class="rc-q">…${esc(WHO[it])}</p>
+        ${a === b
+          ? `<p class="rc-both">${avatar(a, 'xs')} <span><b style="color:${color(a)}">${esc(name(a))}</b>, pour vous deux</span></p>`
+          : `<div class="rc-picks">${pick('p1', a)}${pick('p2', b)}</div>`}
+      </div>`;
     }).join('')}
-    </ul>
+    </div>
     <div class="stack">
       <button class="btn primary" data-action="who-new">Rejouer</button>
       <button class="btn line" data-action="who-replay" data-id="${s.id}">Revoir la révélation</button>
@@ -825,14 +868,21 @@ function knowResult(s) {
       <p class="pct">${pts}<small> sur ${n}</small></p>
       <p class="verdict">${msg}</p>
     </div>
-    <ul class="recap">
+    <h2 class="sub">Le détail</h2>
+    <div class="rcs">
     ${s.items.map((it, i) => {
       const item = KNOW[it];
       const ok = s.answers.guess[i] === s.answers.subject[i];
-      return `<li class="${ok ? 'same' : ''}"><span class="r-q">${esc(item.q)}</span>
-        <span class="r-a">${ok ? heart('mini') + ' ' : ''}${esc(item.o[s.answers.subject[i]])}${ok ? '' : `<br><span class="miss">${esc(name(guesser))} pensait ${esc(item.o[s.answers.guess[i]])}</span>`}</span></li>`;
+      return `<div class="rc ${ok ? 'agree' : ''}">
+        <span class="rc-badge">${ok ? `${heart('mini')} Trouvé` : 'Raté'}</span>
+        <p class="rc-q">${esc(item.q)}</p>
+        <div class="rc-lines">
+          <p style="--c:${color(subj)}">${avatar(subj, 'xs')}<span>${esc(name(subj))} a répondu</span><b>${esc(item.o[s.answers.subject[i]])}</b></p>
+          ${ok ? '' : `<p class="miss-l" style="--c:${color(guesser)}">${avatar(guesser, 'xs')}<span>${esc(name(guesser))} pensait</span><b>${esc(item.o[s.answers.guess[i]])}</b></p>`}
+        </div>
+      </div>`;
     }).join('')}
-    </ul>
+    </div>
     <button class="btn primary" data-action="know-new" data-subject="${guesser}">Inverser les rôles</button>`);
 }
 
@@ -870,12 +920,12 @@ function lobbyView(game, { rules, start }) {
       const deg = Math.round((pr.done / pr.n) * 360);
       return `<span class="ring" style="--c:${color(p)};--deg:${deg}deg">${avatar(p, 'sm')}</span>`;
     };
-    return `<a class="slot ${st.key}" href="#${game}-${s.id}">
+    return `<div class="slot-wrap"><button class="slot-del" data-action="sess-del" data-id="${s.id}" aria-label="Supprimer cette partie">×</button><a class="slot ${st.key}" href="#${game}-${s.id}">
       <span class="slot-rib">${st.key === 'mine' ? 'À toi' : st.key === 'gate' ? 'Résultats !' : 'En attente'}</span>
       <span class="slot-rings">${ring('p1')}${ring('p2')}</span>
       <span class="slot-t">${esc(game === 'know' ? `Sur ${name(s.subject)}` : `Partie du ${shortDate(s.createdAt)}`)}</span>
       <span class="slot-s">${st.key === 'wait' ? esc(`${name(sessionTurn(s)[0])} joue…`) : st.key === 'gate' ? 'À découvrir ensemble' : 'Continue ta partie'}</span>
-    </a>`;
+    </a></div>`;
   };
   shell(`
     <section class="banner t-${game}">
@@ -1308,6 +1358,7 @@ const actions = {
     });
   },
   nudge(el) { sendNudge(el.dataset.kind, el.dataset.href || ''); },
+  'sess-del'(el) { deleteSession(el.dataset.id); },
   'who-reveal'(el) {
     const sx = getState().sessions.find((x) => x.id === el.dataset.id);
     if (sx?.v === 2) {
